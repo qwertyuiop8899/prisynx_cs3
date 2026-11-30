@@ -2,6 +2,7 @@ package prisynx.live
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.lagradost.cloudstream3.app
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -18,7 +19,7 @@ object StreamFreeEngine {
 
     private val mapper = ObjectMapper()
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        (runCatching { app.baseClient }.getOrNull() ?: OkHttpClient()).newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)

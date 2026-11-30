@@ -1,6 +1,7 @@
 package prisynx.live
 
 import android.util.Base64
+import com.lagradost.cloudstream3.app
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -80,7 +81,7 @@ object Fctv33Engine {
     @Volatile private var s2Salt: String = DEFAULT_S2_SALT
 
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        (runCatching { app.baseClient }.getOrNull() ?: OkHttpClient()).newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)

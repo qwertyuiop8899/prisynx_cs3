@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -62,7 +63,7 @@ object MatchoraEngine {
     )
 
     private val http by lazy {
-        app.baseClient.newBuilder()
+        (runCatching { app.baseClient }.getOrNull() ?: OkHttpClient()).newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
@@ -936,10 +937,23 @@ object MatchoraEngine {
                 .header("Referer", "$MATCHORA_BASE/")
                 .header("Origin", MATCHORA_BASE)
             if (!isPlaylistUrl) {
-                reqBuilder.header("Accept-Encoding", "identity")
+                reqBuilder.header("Accept-Encoding", "identity").removeHeader("Range")
             }
 
-            var response = chain.proceed(reqBuilder.build())
+            var response = try {
+                chain.proceed(reqBuilder.build())
+            } catch (e: java.io.IOException) {
+                if (!isPlaylistUrl) throw e
+                val fresh = renewPlaylist(hostOf(targetUrl)) ?: throw e
+                val retryReq = origReq.newBuilder()
+                    .url(fresh)
+                    .header("User-Agent", UA)
+                    .header("Referer", "$MATCHORA_BASE/")
+                    .header("Origin", MATCHORA_BASE)
+                    .header("Cache-Control", "no-cache")
+                    .build()
+                chain.proceed(retryReq)
+            }
 
             if (isPlaylistUrl) {
                 val invalidPlaylist = !response.isSuccessful || !peekIsM3u8(response)
@@ -979,10 +993,13 @@ object MatchoraEngine {
                 origContentType ?: tsMediaType
             }
             return response.newBuilder()
+                .code(200)
                 .body(unwrapped.toResponseBody(mediaType))
                 .header("Content-Type", mediaType.toString())
                 .header("Content-Length", unwrapped.size.toString())
                 .removeHeader("Content-Encoding")
+                .removeHeader("Transfer-Encoding")
+                .removeHeader("Content-Range")
                 .build()
         }
 
