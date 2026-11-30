@@ -14,6 +14,8 @@ class LivePlugin : Plugin() {
         registerMainAPI(PartiteLiveProvider())
         registerMainAPI(MatchoraProvider())
         registerMainAPI(ZLiveProvider())
+        registerMainAPI(StreamFreeProvider())
+        registerMainAPI(Fctv33Provider())
         openSettings = { ctx -> LiveSettingsDialog.show(ctx) }
     }
 }

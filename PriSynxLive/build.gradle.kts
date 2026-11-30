@@ -16,10 +16,10 @@ android {
 
 tasks.named("preBuild").configure { dependsOn(syncVavoo) }
 
-version = 13
+version = 14
 
 cloudstream {
-    description = "PriSynx Live: TV in diretta Vavoo (nazioni selezionabili, EPG Italia), HTSport (canali Sky/DAZN IT e sport live), ZLive (canali live per categoria + Italia), SportzX e Partite.cc."
+    description = "PriSynx Live: TV in diretta Vavoo, HTSport, ZLive, SportzX, Partite.cc, StreamFree e FCTV33."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Live")
