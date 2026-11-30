@@ -40,8 +40,13 @@ class Fctv33Provider : MainAPI() {
             SimpleDateFormat("HH:mm", Locale.ITALIAN).apply { timeZone = ROME }.format(Date(t))
     }
 
+    private fun isLiveNow(m: Fctv33Engine.FctvMatch, now: Long = System.currentTimeMillis()): Boolean =
+        m.startMs > 0L && now >= m.startMs && (now - m.startMs) < 4L * 3600_000L
+
     private fun card(m: Fctv33Engine.FctvMatch): SearchResponse {
-        val label = if (m.startMs > 0) "🔴 ${fmt(m.startMs)} · ${m.title}" else "🔴 ${m.title}"
+        val live = isLiveNow(m)
+        val prefix = if (live) "🔴" else "🕒"
+        val label = if (m.startMs > 0) "$prefix ${fmt(m.startMs)} · ${m.title}" else "$prefix ${m.title}"
         return newLiveSearchResponse(label, "$PREFIX${m.sportType}/${m.id}", TvType.Live, false) {
             posterUrl = FALLBACK_POSTER
         }
@@ -69,7 +74,8 @@ class Fctv33Provider : MainAPI() {
                     "Combattimento" -> "🥊"
                     else -> "🏆"
                 }
-                HomePageList("$emoji $sport", list.map(::card), false)
+                val sorted = list.sortedBy { if (it.startMs > 0L) it.startMs else Long.MAX_VALUE }
+                HomePageList("$emoji $sport", sorted.map(::card), false)
             }
         return newHomePageResponse(rows, false)
     }
@@ -89,7 +95,8 @@ class Fctv33Provider : MainAPI() {
         return newLiveStreamLoadResponse(title, url, url) {
             posterUrl = FALLBACK_POSTER
             plot = buildString {
-                append("🔴 IN DIRETTA ORA<br>")
+                if (m != null && isLiveNow(m)) append("🔴 IN DIRETTA ORA<br>")
+                else if (m != null && m.startMs > 0) append("🕒 INIZIO ${fmt(m.startMs)}<br>")
                 if (!m?.league.isNullOrBlank()) append("🏆 ${m!!.league}<br>")
                 append("📺 ${m?.sportName ?: "Sport"}")
             }
@@ -106,7 +113,7 @@ class Fctv33Provider : MainAPI() {
         val (st, id) = parseRef(data)
         val channels = Fctv33Engine.fetchMatchChannels(id, st)
         var emitted = 0
-        for (ch in channels.take(6)) {
+        for (ch in channels.take(15)) {
             val resolved = Fctv33Engine.resolveStream(id, ch.streamId, st, ch.siteType) ?: continue
             callback(
                 newExtractorLink(
