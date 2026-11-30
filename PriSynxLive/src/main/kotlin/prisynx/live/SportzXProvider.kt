@@ -44,7 +44,7 @@ class SportzXProvider : MainAPI() {
     companion object {
         private const val PREFIX = "sportzx://"
         private const val FALLBACK_POSTER =
-            "https://raw.githubusercontent.com/qwertyuiop8899/tvvoo/main/public/tvvoo.png"
+            "https://i.imgur.com/TAF0zkn.jpeg"
 
         /** Hosts gated by a Referer the feed doesn't always carry. */
         private val FORCED_REFERERS = mapOf(

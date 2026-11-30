@@ -23,7 +23,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 class Fctv33Provider : MainAPI() {
-    override var mainUrl = "https://www.fctv33hd.host"
+    override var mainUrl = "https://www.fctv33go.skin"
     override var name = "FCTV33 Live"
     override val supportedTypes = setOf(TvType.Live)
     override var lang = "it"
@@ -32,9 +32,9 @@ class Fctv33Provider : MainAPI() {
     override val vpnStatus = VPNStatus.None
 
     companion object {
-        private const val PREFIX = "https://www.fctv33hd.host/_cs/"
+        private const val PREFIX = "https://www.fctv33go.skin/_cs/"
         private const val FALLBACK_POSTER =
-            "https://raw.githubusercontent.com/qwertyuiop8899/tvvoo/main/public/tvvoo.png"
+            "https://i.imgur.com/TAF0zkn.jpeg"
         private val ROME = TimeZone.getTimeZone("Europe/Rome")
         private fun fmt(t: Long) =
             SimpleDateFormat("HH:mm", Locale.ITALIAN).apply { timeZone = ROME }.format(Date(t))

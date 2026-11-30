@@ -2,6 +2,8 @@ package prisynx.live
 
 import android.app.AlertDialog
 import android.content.Context
+import android.text.InputType
+import android.widget.EditText
 import com.lagradost.cloudstream3.utils.Coroutines.ioSafe
 import prisynx.vavoo.VavooOptions
 
@@ -16,7 +18,8 @@ object LiveSettingsDialog {
             "🏆 Partite.cc: campionati",
             "📺 Partite.cc: canali TV",
             "📡 HTSport: sezioni",
-            "⚡ ZLive: categorie"
+            "⚡ ZLive: categorie",
+            "🌐 FCTV33: dominio"
         )
         AlertDialog.Builder(ctx)
             .setTitle("PriSynx Live")
@@ -30,6 +33,7 @@ object LiveSettingsDialog {
                     5 -> channelGroups(ctx, PartiteCatalog.channels)
                     6 -> mxSections(ctx)
                     7 -> zliveCats(ctx)
+                    8 -> fctv33HostDialog(ctx)
                 }
             }
             .setNegativeButton("Chiudi", null)
@@ -197,6 +201,29 @@ object LiveSettingsDialog {
                 else LiveSettings.setZliveCatEnabled(cats[i - 1], on)
             }
             .setPositiveButton("OK") { _, _ -> show(ctx) }
+            .show()
+    }
+
+    private fun fctv33HostDialog(ctx: Context) {
+        val input = EditText(ctx).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(LiveSettings.fctv33Host)
+            hint = LiveSettings.DEFAULT_FCTV33_HOST
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("Dominio FCTV33")
+            .setMessage("Inserisci l'hostname (es. ${LiveSettings.DEFAULT_FCTV33_HOST}):")
+            .setView(input)
+            .setPositiveButton("Salva") { _, _ ->
+                LiveSettings.fctv33Host = input.text?.toString().orEmpty()
+                show(ctx)
+            }
+            .setNeutralButton("Reset") { _, _ ->
+                LiveSettings.fctv33Host = LiveSettings.DEFAULT_FCTV33_HOST
+                show(ctx)
+            }
+            .setNegativeButton("Annulla") { _, _ -> show(ctx) }
             .show()
     }
 }

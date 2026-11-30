@@ -126,4 +126,19 @@ object LiveSettings {
         val merged = old + cats.filter { c -> BASE_ZLIVE_CATS.none { it.equals(c, true) } }
         if (merged.size != old.size) p.edit().putStringSet("seen_zlive_cats", HashSet(merged)).apply()
     }
+
+    // ── FCTV33 ──
+    const val DEFAULT_FCTV33_HOST = "www.fctv33go.skin"
+
+    fun hasCustomFctv33Host(): Boolean = !prefs?.getString("fctv33_host", null).isNullOrBlank()
+
+    var fctv33Host: String
+        get() = prefs?.getString("fctv33_host", DEFAULT_FCTV33_HOST)
+            ?.trim()?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/')
+            ?.ifBlank { DEFAULT_FCTV33_HOST } ?: DEFAULT_FCTV33_HOST
+        set(v) {
+            val clean = v.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+                .ifBlank { DEFAULT_FCTV33_HOST }
+            prefs?.edit()?.putString("fctv33_host", clean)?.apply()
+        }
 }

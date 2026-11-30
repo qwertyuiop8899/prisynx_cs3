@@ -19,8 +19,28 @@ import javax.crypto.spec.SecretKeySpec
  */
 object Fctv33Engine {
     private const val API_BASE = "https://apis-data10.tcpwe138stya.ru"
-    private const val REFERER = "https://www.fctv33hd.host/"
-    private const val ORIGIN = "https://www.fctv33hd.host"
+    private const val DISCOVERY_URL = "https://www.fctv33.com/"
+    @Volatile private var discoveredHost: String? = null
+    @Volatile private var discoveredAt = 0L
+
+    private fun activeHost(): String {
+        if (LiveSettings.hasCustomFctv33Host()) return LiveSettings.fctv33Host
+        val now = System.currentTimeMillis()
+        discoveredHost?.let { if (now - discoveredAt < 1800_000L) return it }
+        val resolved = runCatching {
+            val req = Request.Builder().url(DISCOVERY_URL).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { r -> r.request.url.host }
+        }.getOrNull()?.takeIf { it.isNotBlank() && !it.equals("www.fctv33.com", true) }
+        if (resolved != null) {
+            discoveredHost = resolved
+            discoveredAt = now
+            return resolved
+        }
+        return LiveSettings.DEFAULT_FCTV33_HOST
+    }
+
+    private fun referer() = "https://${activeHost()}/"
+    private fun origin() = "https://${activeHost()}"
     private const val PLAYER_REFERER = "https://nadia01eo.tn76degree12ec3out.cfd/"
     private const val PLAYER_ORIGIN = "https://nadia01eo.tn76degree12ec3out.cfd"
     private const val AES_KEY = "a7981cc9eb2f4d19dcfea57b101ecd89"
@@ -69,8 +89,8 @@ object Fctv33Engine {
 
     private fun apiHeaders() = mapOf(
         "User-Agent" to UA,
-        "Referer" to REFERER,
-        "Origin" to ORIGIN,
+        "Referer" to referer(),
+        "Origin" to origin(),
         "Accept" to "*/*"
     )
 

@@ -31,7 +31,7 @@ class StreamFreeProvider : MainAPI() {
     companion object {
         private const val PREFIX = "https://strmfree.pk/_cs/"
         private const val FALLBACK_POSTER =
-            "https://raw.githubusercontent.com/qwertyuiop8899/tvvoo/main/public/tvvoo.png"
+            "https://i.imgur.com/TAF0zkn.jpeg"
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         private fun dec(s: String) = runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)

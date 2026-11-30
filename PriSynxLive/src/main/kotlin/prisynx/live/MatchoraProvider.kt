@@ -49,7 +49,7 @@ class MatchoraProvider : MainAPI() {
         private const val HT_MATCH_PREFIX = "https://matchora.pro/_cs/htmatch/"
         private const val EV_PREFIX = "https://matchora.pro/_cs/ev/"
         private const val FALLBACK_POSTER =
-            "https://raw.githubusercontent.com/qwertyuiop8899/tvvoo/main/public/tvvoo.png"
+            "https://i.imgur.com/TAF0zkn.jpeg"
 
         private val ROME = TimeZone.getTimeZone("Europe/Rome")
         private fun fmt(pattern: String, sec: Long) =
