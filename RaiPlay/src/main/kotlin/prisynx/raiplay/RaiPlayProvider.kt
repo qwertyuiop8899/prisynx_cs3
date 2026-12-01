@@ -363,7 +363,7 @@ class RaiPlayProvider : MainAPI() {
         val title = node.path("name").asText("").trim()
             .ifBlank { node.path("episode_title").asText("").trim() }
             .ifBlank { "RaiPlay" }
-        return newMovieLoadResponse(title, url, TvType.Movie, dataUrl = contentUrl) {
+        return newMovieLoadResponse(title, url, TvType.Movie, dataUrl = url) {
             posterUrl = imageOf(node)
             plot = node.path("description").asText("").trim().ifBlank { null }
             year = yearOf(node)
@@ -450,6 +450,29 @@ class RaiPlayProvider : MainAPI() {
 
     // ------------------------------------------------------------- loadLinks
 
+    private fun emitSubtitles(
+        node: JsonNode,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        val array = node.path("subtitlesArray")
+            .takeIf { it.isArray && it.size() > 0 }
+            ?: node.path("video").path("subtitlesArray")
+                .takeIf { it.isArray && it.size() > 0 }
+            ?: return
+
+        val seen = mutableSetOf<String>()
+        for (sub in array) {
+            val rawUrl = sub.path("url").asText("").trim()
+            if (rawUrl.isEmpty()) continue
+            val subUrl = absUrl(rawUrl)?.replace(" ", "%20") ?: continue
+            if (!seen.add(subUrl)) continue
+            val lang = sub.path("label").asText("").trim()
+                .ifBlank { sub.path("language").asText("").trim() }
+                .ifBlank { "Italiano" }
+            subtitleCallback(SubtitleFile(lang, subUrl))
+        }
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -459,6 +482,7 @@ class RaiPlayProvider : MainAPI() {
         var target = data
         if (target.contains(".json", true)) {
             val node = getJson(target) ?: return false
+            emitSubtitles(node, subtitleCallback)
             target = contentUrlOf(node) ?: return false
         }
 
