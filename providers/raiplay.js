@@ -340,6 +340,19 @@ function findEpisodePath(set, season, episode, seasonInfo, byNumber) {
   });
 }
 
+function subtitleTracks(video) {
+  var tracks = video && video.subtitlesArray;
+  if (!Array.isArray(tracks)) return [];
+  return tracks.filter(function (track) {
+    return track && typeof track.url === 'string' && track.url.trim();
+  }).map(function (track) {
+    var url = track.url.trim();
+    if (url.indexOf('//') === 0) url = 'https:' + url;
+    if (!/^https?:\/\//i.test(url)) url = BASE + '/' + url.replace(/^\/+/, '');
+    return { url: url.replace(/ /g, '%20'), name: track.label || track.language || 'Italiano', language: track.language || 'it' };
+  });
+}
+
 function relinker(contentUrl) {
   return run(function* () {
     var u = contentUrl.indexOf('http') === 0 ? contentUrl : BASE + contentUrl;
@@ -421,6 +434,7 @@ function findStreams(tmdbId, mediaType, season, episode) {
         type: 'hls',
         quality: quality,
         provider: 'raiplay',
+        subtitles: subtitleTracks(video.video),
         headers: headers,
         behaviorHints: {
           notWebReady: true,

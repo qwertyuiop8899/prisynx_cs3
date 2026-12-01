@@ -17,6 +17,7 @@ import com.lagradost.cloudstream3.newLiveSearchResponse
 import com.lagradost.cloudstream3.newLiveStreamLoadResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -24,6 +25,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
 import com.lagradost.nicehttp.Requests
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 private const val BASE = "https://www.raiplay.it"
 private const val SEARCH_URL =
@@ -331,24 +333,28 @@ class RaiPlayProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse? {
         val node = getJson(url) ?: return null
-        val contentType = contentUrlOf(node)
+        val contentUrl = contentUrlOf(node)
         val isLive = node.path("is_live").asBoolean(false) ||
             node.path("video").path("is_live").asBoolean(false)
 
-        if (isLive && contentType != null) {
+        if (isLive && contentUrl != null) {
             return newLiveStreamLoadResponse(
                 name = node.path("name").asText("RaiPlay").trim(),
                 url = url,
-                dataUrl = contentType
+                dataUrl = url
             ) {
                 posterUrl = imageOf(node)
                 plot = node.path("description").asText("").trim().ifBlank { null }
             }
         }
 
+        // Video items can also include metadata about their parent program.
+        if (contentUrl != null && node.path("type").asText("").contains("Video Item", true)) {
+            return loadVideo(url, node)
+        }
         if (node.has("program_info")) return loadProgram(url, node)
 
-        if (contentType != null) return loadVideo(url, node, contentType)
+        if (contentUrl != null) return loadVideo(url, node)
 
         if (node.has("items")) return loadSet(url, node)
 
@@ -357,13 +363,12 @@ class RaiPlayProvider : MainAPI() {
 
     private suspend fun loadVideo(
         url: String,
-        node: JsonNode,
-        contentUrl: String
+        node: JsonNode
     ): LoadResponse {
         val title = node.path("name").asText("").trim()
             .ifBlank { node.path("episode_title").asText("").trim() }
             .ifBlank { "RaiPlay" }
-        return newMovieLoadResponse(title, url, TvType.Movie, dataUrl = contentUrl) {
+        return newMovieLoadResponse(title, url, TvType.Movie, dataUrl = url) {
             posterUrl = imageOf(node)
             plot = node.path("description").asText("").trim().ifBlank { null }
             year = yearOf(node)
@@ -460,6 +465,16 @@ class RaiPlayProvider : MainAPI() {
         if (target.contains(".json", true)) {
             val node = getJson(target) ?: return false
             target = contentUrlOf(node) ?: return false
+            val baseUrl = BASE.toHttpUrl()
+            for (track in node.path("video").path("subtitlesArray")) {
+                val path = track.path("url").asText("").trim()
+                if (path.isEmpty()) continue
+                val trackUrl = baseUrl.resolve(path) ?: continue
+                val label = track.path("label").asText("").ifBlank {
+                    track.path("language").asText("").ifBlank { "Italiano" }
+                }
+                subtitleCallback(newSubtitleFile(label, trackUrl.toString()))
+            }
         }
 
         val (streamUrl, contentType) = relinker(target) ?: return false
