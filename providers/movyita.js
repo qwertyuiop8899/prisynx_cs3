@@ -5,7 +5,7 @@ var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) ? TMDB_API_
 var TMDB_BASE = "https://api.themoviedb.org/3";
 
 // Tried in order; add new mirrors here if the site moves without a redirect.
-var MOVY_SITES = ["https://www.movy.sx", "https://movy.sx"];
+var MOVY_SITES = ["https://www.racz.to/it", "https://www.racz.to", "https://www.movy.sx", "https://movy.sx"];
 // Used directly: the ~400 KB homepage is scraped for a new API host only when this one stops answering.
 var MOVY_API = "https://api.wecollege.net";
 // All servers of the movy.sx player, most useful first (probed 2026-09: only miami/boise have 4K; munich often times out).
@@ -360,12 +360,14 @@ function discoverMovyConfig() {
   return __async(function* () {
     for (var i = 0; i < MOVY_SITES.length; i++) {
       try {
-        var res = yield fetchWithTimeout(MOVY_SITES[i] + "/", { headers: { "User-Agent": MOVY_UA, "Accept": "text/html" } }, 8000);
+        var target = /^https?:\/\/[^\/]+$/i.test(MOVY_SITES[i]) ? MOVY_SITES[i] + "/" : MOVY_SITES[i];
+        var res = yield fetchWithTimeout(target, { headers: { "User-Agent": MOVY_UA, "Accept": "text/html" } }, 8000);
         if (!res.ok) continue;
         var html = yield res.text();
         var site = ((res.url || MOVY_SITES[i]).match(/^https?:\/\/[^\/]+/i) || [MOVY_SITES[i]])[0];
         var apis = (html.match(/https:\/\/api\.[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) || []).filter(function (u) { return !/tmdb|themoviedb|google|cloudflare/i.test(u); });
-        return { site: site, api: apis[0] || MOVY_API };
+        if (!apis.length) continue;
+        return { site: site, api: apis[0] };
       } catch (e) {
         console.warn("[MovyITA] Movy site " + MOVY_SITES[i] + ": " + e.message);
       }

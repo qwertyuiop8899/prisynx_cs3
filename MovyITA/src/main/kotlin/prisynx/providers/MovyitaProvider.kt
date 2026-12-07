@@ -1,5 +1,7 @@
 package prisynx.providers
 
+import java.net.URI
+
 import com.fasterxml.jackson.databind.JsonNode
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -30,8 +32,13 @@ import prisynx.providers.core.vixSubtitles
  * The generated master is served from a loopback HTTP URL so CloudStream's
  * ExoPlayer can open it (its HLS stack does not support data: URIs).
  */
-class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
+class MovyitaProvider : TmdbProvider("MovyITA", "https://www.racz.to") {
 
+    private val movySites = listOf(
+        "https://www.racz.to/it",
+        "https://www.racz.to",
+        "https://www.movy.sx"
+    )
     private val servers = listOf("miami", "boise", "atlanta", "orlando", "phoenix")
     private val qualities = listOf(2160, 1080, 720)
 
@@ -48,14 +55,8 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         if (meta.title.isBlank()) return false
-        val site = mainUrl
-        val headers = mapOf(
-            "User-Agent" to movyUa,
-            "Accept" to "*/*",
-            "Origin" to site,
-            "Referer" to "$site/"
-        )
-        val seed = getSeed(movyUa, site, ref.id) ?: return false
+        val seed = getSeed(ref.id) ?: return false
+        val headers = movyHeaders()
         val sources = mutableListOf<Source>()
         val subtitles = mutableListOf<VixMedia>()
         val have = HashSet<Int>()
@@ -164,7 +165,7 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
                     label = "MovyITA ${qualityLabel(source.quality)} ITA ${sync.badge}",
                     quality = source.quality,
                     type = ExtractorLinkType.M3U8,
-                    referer = "$site/",
+                    referer = "$activeSite/",
                     headers = headers
                 )
             }
@@ -175,7 +176,7 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
                 label = "MovyITA ${qualityLabel(source.quality)} solo video",
                 quality = source.quality,
                 type = ExtractorLinkType.M3U8,
-                referer = "$site/",
+                referer = "$activeSite/",
                 headers = headers
             )
         }
@@ -208,19 +209,27 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
     @Volatile
     private var apiBase = "https://api.wecollege.net"
 
-    private suspend fun getSeed(ua: String, site: String, mediaId: Int): String? {
-        val headers = mapOf(
-            "User-Agent" to ua,
-            "Accept" to "*/*",
-            "Origin" to site,
-            "Referer" to "$site/"
-        )
-        seedFrom(apiBase, mediaId, headers)?.let { return it }
-        // The configured API host stopped answering: look for the new one on the site.
-        val discovered = discoverApi(site)
-        if (discovered.isBlank()) return null
-        val seed = seedFrom(discovered, mediaId, headers) ?: return null
-        apiBase = discovered
+    @Volatile
+    private var activeSite = "https://www.racz.to"
+
+    private fun originOf(url: String): String =
+        Regex("^https?://[^/]+", RegexOption.IGNORE_CASE).find(url)?.value ?: url.trimEnd('/')
+
+    private fun movyHeaders(site: String = activeSite): Map<String, String> = mapOf(
+        "User-Agent" to movyUa,
+        "Accept" to "*/*",
+        "Origin" to site,
+        "Referer" to "$site/"
+    )
+
+    private suspend fun getSeed(mediaId: Int): String? {
+        seedFrom(apiBase, mediaId, movyHeaders())?.let { return it }
+        // The configured API host stopped answering: look for the new one on the fallback mirrors.
+        val (discoveredApi, discoveredSite) = discoverApi()
+        if (discoveredApi.isBlank()) return null
+        val seed = seedFrom(discoveredApi, mediaId, movyHeaders(discoveredSite)) ?: return null
+        apiBase = discoveredApi
+        activeSite = discoveredSite
         return seed
     }
 
@@ -239,17 +248,25 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.movy.sx") {
         }.getOrDefault("").takeIf { it.isNotBlank() }
     }
 
-    private suspend fun discoverApi(site: String): String {
-        val html = try {
-            net.get("$site/", headers = mapOf("User-Agent" to movyUa, "Accept" to "text/html"), timeout = 15).text
-        } catch (e: Exception) {
-            return ""
+    private suspend fun discoverApi(): Pair<String, String> {
+        val apiRx = Regex("https://api\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+", RegexOption.IGNORE_CASE)
+        val skipRx = Regex("tmdb|themoviedb|google|cloudflare", RegexOption.IGNORE_CASE)
+        for (candidate in movySites) {
+            val fetchUrl = if (runCatching { URI(candidate).path }.getOrNull().isNullOrEmpty()) "$candidate/" else candidate
+            val resp = try {
+                net.get(fetchUrl, headers = mapOf("User-Agent" to movyUa, "Accept" to "text/html"), timeout = 15)
+            } catch (e: Exception) {
+                continue
+            }
+            val api = apiRx.findAll(resp.text)
+                .map { it.value }
+                .firstOrNull { !skipRx.containsMatchIn(it) }
+                .orEmpty()
+            if (api.isNotBlank()) {
+                return api to originOf(resp.url.ifBlank { candidate })
+            }
         }
-        return Regex("https://api\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+", RegexOption.IGNORE_CASE)
-            .findAll(html)
-            .map { it.value }
-            .firstOrNull { !Regex("tmdb|themoviedb|google|cloudflare", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-            .orEmpty()
+        return "" to activeSite
     }
 
     private suspend fun fetchSources(
