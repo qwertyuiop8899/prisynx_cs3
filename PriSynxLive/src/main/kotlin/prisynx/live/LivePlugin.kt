@@ -13,7 +13,6 @@ class LivePlugin : Plugin() {
         registerMainAPI(VavooProvider())
         registerMainAPI(PartiteLiveProvider())
         registerMainAPI(MatchoraProvider())
-        registerMainAPI(ZLiveProvider())
         registerMainAPI(StreamFreeProvider())
         registerMainAPI(Fctv33Provider())
         openSettings = { ctx -> LiveSettingsDialog.show(ctx) }
