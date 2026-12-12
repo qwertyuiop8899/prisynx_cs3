@@ -571,6 +571,19 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
+        if (seMatch != null) {
+            val seId = seMatch.groupValues[1]
+            val feedRes = runCatching { fetchFeedSeries(seId, origin) }.getOrNull()
+            if (feedRes != null && feedRes.first.isNotEmpty()) {
+                return newTvSeriesLoadResponse(title, url, TvType.TvSeries, feedRes.first) {
+                    this.posterUrl = poster
+                    this.backgroundPosterUrl = poster
+                    this.plot = description
+                    if (feedRes.second.isNotEmpty()) this.seasonNames = feedRes.second
+                }
+            }
+        }
+
         val currentFull = extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false)
         val currentClips = if (MediasetSettings.showClips) {
             extractMediasetEpisodes(htmlText, seasonNumber = 0, includeClips = true).filter { it.season == 0 }
@@ -702,6 +715,24 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return ""
     }
 
+    private fun formatEpochDate(ms: Long): String {
+        if (ms <= 0L) return ""
+        return runCatching {
+            SimpleDateFormat("dd/MM/yy", Locale.ITALY).apply {
+                timeZone = TimeZone.getTimeZone("Europe/Rome")
+            }.format(java.util.Date(ms))
+        }.getOrDefault("")
+    }
+
+    private fun extractYearRome(ms: Long): Int {
+        if (ms <= 0L) return 0
+        return runCatching {
+            SimpleDateFormat("yyyy", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Europe/Rome")
+            }.format(java.util.Date(ms)).toIntOrNull() ?: 0
+        }.getOrDefault(0)
+    }
+
     private fun parseIsoPublish(iso: String): Pair<Long, String> {
         val trimmed = iso.trim()
         if (trimmed.length < 10) return 0L to ""
@@ -714,10 +745,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val dt = parser.parse(cleaned.take(20)) ?: return@runCatching 0L to ""
-            val fmt = SimpleDateFormat("dd/MM/yy", Locale.ITALY).apply {
-                timeZone = TimeZone.getTimeZone("Europe/Rome")
-            }
-            dt.time to fmt.format(dt)
+            dt.time to formatEpochDate(dt.time)
         }.getOrDefault(0L to "")
     }
 
@@ -753,7 +781,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val out = mutableListOf<Pair<String, String>>()
         val seen = mutableSetOf<String>()
         val seenSt = mutableSetOf<String>()
-        val pat = Regex("""(/programmi-tv/[^"'\s\\<>]+_${Regex.escape(seId)},(ST\d{12}))""")
+        val pat = Regex("""(/(?:programmi-tv|fiction|documentari|kids|calcio-e-sport)/[^"'\s\\<>]+_${Regex.escape(seId)},(ST\d{12}))""")
         for (m in pat.findAll(htmlText)) {
             val path = m.groupValues[1]
             val stId = m.groupValues[2]
@@ -776,7 +804,189 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return out
     }
 
-    private data class RawEp(
+    private data class FeedItem(
+        val guid: String,
+        val title: String,
+        val seasonNum: Int,
+        val seasonTitle: String,
+        val epNum: Int,
+        val publishMs: Long,
+        val dateStr: String,
+        val durStr: String,
+        val description: String?,
+        val isClip: Boolean,
+        val origIdx: Int
+    )
+
+    private fun parseFeedEntry(node: JsonNode, origIdx: Int, fallbackSeason: Int = 1): FeedItem? {
+        val guid = node.path("guid").asText("").trim().uppercase()
+        if (guid.isBlank()) return null
+        val epType = node.path("mediasetprogram\$editorialType").asText("")
+        val isClip = epType.contains("clip", true) ||
+            epType.contains("promo", true) ||
+            epType.contains("trailer", true) ||
+            epType.contains("anticipazion", true) ||
+            epType.contains("extra", true) ||
+            CLIP_GUID_SUFFIX.containsMatchIn(guid)
+        val rawSeason = node.path("tvSeasonNumber").asInt(0)
+        val seasonNum = if (rawSeason > 0) rawSeason else fallbackSeason
+        val seasonTitle = Parser.unescapeEntities(
+            node.path("mediasetprogram\$tvLinearSeasonTitle").asText("").trim(),
+            false
+        )
+        val epNum = node.path("tvSeasonEpisodeNumber").asInt(0).let { if (it > 0) it else Int.MAX_VALUE }
+        val publishMs = node.path("mediasetprogram\$publishInfo_lastPublished").asLong(0L)
+        val dateStr = if (publishMs > 0L) {
+            formatEpochDate(publishMs)
+        } else {
+            parseIsoPublish(node.path("mediasetprogram\$publishInfo").path("last_published").asText("")).second
+        }
+        val durSec = node.path("mediasetprogram\$duration").asInt(0)
+        val durStr = formatDurationShort(durSec)
+        val rawTitle = node.path("title").asText("").trim().ifBlank { guid }
+        val desc = node.path("description").asText("").trim().let {
+            if (it.isBlank()) null else Parser.unescapeEntities(it, false)
+        }
+        return FeedItem(
+            guid = guid,
+            title = Parser.unescapeEntities(rawTitle, false),
+            seasonNum = seasonNum,
+            seasonTitle = seasonTitle,
+            epNum = epNum,
+            publishMs = publishMs,
+            dateStr = dateStr,
+            durStr = durStr,
+            description = desc,
+            isClip = isClip,
+            origIdx = origIdx
+        )
+    }
+
+    private suspend fun fetchFeedBatch(url: String): List<JsonNode> = withTimeoutOrNull(12_000L) {
+        runCatching {
+            val txt = net.get(url, headers = mapOf("User-Agent" to UA_PC, "Accept" to "application/json"), timeout = 12).textLarge
+            val entries = json.readTree(txt).path("entries")
+            if (entries.isArray) entries.toList() else emptyList()
+        }.getOrDefault(emptyList())
+    }.orEmpty()
+
+    private suspend fun fetchFeedSeries(seId: String, origin: String): Pair<List<Episode>, List<SeasonData>> = coroutineScope {
+        val seriesUri = "http://data.entertainment.tv.theplatform.eu/entertainment/data/Program/guid/2702976343/$seId"
+        val sidParam = enc(seriesUri)
+        val edFullParam = enc("{editorialType}{Full Episode}")
+        val baseFullUrl = "$THEPLATFORM_FEED?bySeriesId=$sidParam&byCustomValue=$edFullParam" +
+            "&fields=$THEPLATFORM_FIELDS&sort=:publishInfo_lastPublished%7Casc,tvSeasonEpisodeNumber%7Casc"
+
+        val clipJob = if (MediasetSettings.showClips) {
+            async {
+                val clipUrl = "$THEPLATFORM_FEED?bySeriesId=$sidParam&fields=$THEPLATFORM_FIELDS" +
+                    "&sort=:publishInfo_lastPublished%7Cdesc&range=1-150"
+                fetchFeedBatch(clipUrl)
+            }
+        } else null
+
+        // Page 1 first; paginate further only when full (>= 500 items), up to 10 pages (5,000 eps)
+        val fullNodes = mutableListOf<JsonNode>()
+        var start = 1
+        while (start <= 4501) {
+            val batch = fetchFeedBatch("$baseFullUrl&range=$start-${start + 499}")
+            if (batch.isEmpty()) break
+            fullNodes.addAll(batch)
+            if (batch.size < 500) break
+            start += 500
+        }
+
+        // Fallback for programs whose full videos are tagged "Episode"/"Special"/"Extra" instead of "Full Episode"
+        val clipNodes = clipJob?.await().orEmpty()
+        val parsedFull = mutableListOf<FeedItem>()
+        val parsedClips = mutableListOf<FeedItem>()
+        val seenGuids = mutableSetOf<String>()
+
+        if (fullNodes.isEmpty() && clipNodes.isNotEmpty()) {
+            // Re-run unfiltered ascending when no item is tagged "Full Episode"
+            val allNodes = fetchFeedBatch(
+                "$THEPLATFORM_FEED?bySeriesId=$sidParam&fields=$THEPLATFORM_FIELDS" +
+                    "&sort=:publishInfo_lastPublished%7Casc,tvSeasonEpisodeNumber%7Casc&range=1-500"
+            )
+            allNodes.forEachIndexed { i, n ->
+                val item = parseFeedEntry(n, i) ?: return@forEachIndexed
+                if (!seenGuids.add(item.guid)) return@forEachIndexed
+                if (item.isClip) parsedClips.add(item) else parsedFull.add(item)
+            }
+            if (parsedFull.isEmpty() && parsedClips.isNotEmpty()) {
+                // Only clips/extras exist for this show: keep them in Season 1 so it stays playable
+                parsedClips.forEach { parsedFull.add(it.copy(isClip = false)) }
+                parsedClips.clear()
+            }
+        } else {
+            fullNodes.forEachIndexed { i, n ->
+                val item = parseFeedEntry(n, i) ?: return@forEachIndexed
+                if (seenGuids.add(item.guid)) parsedFull.add(item.copy(isClip = false))
+            }
+            clipNodes.forEachIndexed { i, n ->
+                val item = parseFeedEntry(n, i) ?: return@forEachIndexed
+                if (seenGuids.add(item.guid) && item.isClip) parsedClips.add(item)
+            }
+        }
+
+        val episodesOut = mutableListOf<Episode>()
+        val seasonsOut = mutableListOf<SeasonData>()
+        val releaseOrder = compareBy<FeedItem> { if (it.publishMs > 0L) 0 else 1 }
+            .thenBy { it.publishMs }
+            .thenBy { it.epNum }
+            .thenBy { it.origIdx }
+
+        val grouped = parsedFull.groupBy { it.seasonNum }
+            .toSortedMap()
+        for ((sNum, items) in grouped) {
+            val sorted = items.sortedWith(releaseOrder)
+            val years = sorted.mapNotNull { extractYearRome(it.publishMs).takeIf { y -> y > 0 } }
+            val yLabel = when {
+                years.isEmpty() -> ""
+                years.first() == years.last() -> "${years.first()}"
+                else -> "${years.first()}/${years.last()}"
+            }
+            val rawName = sorted.firstOrNull { it.seasonTitle.isNotBlank() }?.seasonTitle.orEmpty()
+            val extraTag = when {
+                rawName.contains("aut", ignoreCase = true) -> "Autunno"
+                rawName.contains("estate", ignoreCase = true) -> "Estate"
+                else -> ""
+            }
+            val sLabel = buildString {
+                append("Stagione ").append(sNum)
+                val info = listOf(extraTag, yLabel).filter { it.isNotBlank() }.joinToString(" ")
+                if (info.isNotBlank()) append(" (").append(info).append(')')
+            }
+            seasonsOut.add(SeasonData(sNum, sLabel))
+            sorted.forEachIndexed { idx, ep ->
+                episodesOut.add(
+                    newEpisode("mediaset:vod:${ep.guid}|$origin", {
+                        this.name = formatEpisodeLabel(ep.dateStr, ep.durStr, ep.title)
+                        this.season = sNum
+                        this.episode = idx + 1
+                        this.description = ep.description
+                    }, fix = false)
+                )
+            }
+        }
+
+        if (MediasetSettings.showClips && parsedClips.isNotEmpty()) {
+            seasonsOut.add(SeasonData(0, "Clip e Servizi"))
+            parsedClips.sortedWith(releaseOrder).forEachIndexed { idx, ep ->
+                episodesOut.add(
+                    newEpisode("mediaset:vod:${ep.guid}|$origin", {
+                        this.name = formatEpisodeLabel(ep.dateStr, ep.durStr, ep.title)
+                        this.season = 0
+                        this.episode = idx + 1
+                        this.description = ep.description
+                    }, fix = false)
+                )
+            }
+        }
+        episodesOut to seasonsOut
+    }
+
+    internal data class RawEp(
         val data: String,
         val title: String,
         val dateStr: String,
@@ -1362,6 +1572,12 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private const val MEDIASET_ORIGIN = "https://mediasetinfinity.mediaset.it"
         private const val WITTY_ORIGIN = "https://www.wittytv.it"
         private const val IMG_BY_PREFIX = "https://img-prod-api2.mediasetplay.mediaset.it/api/images/by/v5/ita/by"
+        private const val THEPLATFORM_FEED = "https://feed.entertainment.tv.theplatform.eu/f/PR1GhC/mfe-ita-prod-all-programs-v3"
+        private const val THEPLATFORM_FIELDS =
+            "guid,title,description,tvSeasonNumber,tvSeasonEpisodeNumber," +
+                "mediasetprogram\$duration,mediasetprogram\$editorialType," +
+                "mediasetprogram\$publishInfo,mediasetprogram\$publishInfo_lastPublished," +
+                "mediasetprogram\$tvLinearSeasonTitle"
         private const val LOGIN_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/idm/anonymous/login/v2.0"
         private const val PLAYBACK_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/playback/check/v2.0"
         private const val LICENSE_URL = "https://widevine.entitlement.theplatform.eu/wv/web/ModularDrm/getRawWidevineLicense"
