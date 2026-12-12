@@ -50,6 +50,9 @@ import prisynx.providers.core.normalizeTitle
 import prisynx.providers.core.qualityFromHeight
 import prisynx.providers.core.qualityFromText
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -95,20 +98,27 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     )
 
     private val liveChannels = listOf(
-        LiveChannel("C5", "Canale 5", "canale5"),
-        LiveChannel("I1", "Italia 1", "italia1"),
-        LiveChannel("R4", "Rete 4", "rete4"),
-        LiveChannel("LB", "20 Mediaset", "20mediaset"),
-        LiveChannel("KI", "Iris", "iris"),
-        LiveChannel("KA", "La5", "la5"),
-        LiveChannel("B6", "Cine34", "cine34"),
-        LiveChannel("FU", "Focus", "focus"),
-        LiveChannel("LT", "Top Crime", "topcrime"),
-        LiveChannel("I2", "Italia 2", "italia2"),
-        LiveChannel("KQ", "Mediaset Extra", "mediasetextra"),
-        LiveChannel("TS", "Twentyseven", "twentyseven"),
-        LiveChannel("KB", "Boing", "kids"),
-        LiveChannel("LA", "Cartoonito", "kids")
+        LiveChannel("C5", "Canale 5", "canale5", "$IMG_BY_PREFIX%3Ac7fdac8a-ce6e-4229-ada6-70b5cdcd6f67%2FCanale-c5.png/single/240/240"),
+        LiveChannel("I1", "Italia 1", "italia1", "$IMG_BY_PREFIX%3A19664e52-24e3-4e5a-8277-d5fa44783526%2FCanale-i1.png/single/240/240"),
+        LiveChannel("R4", "Rete 4", "rete4", "$IMG_BY_PREFIX%3A96714c80-27f9-4fdc-8933-0ba0c59b8880%2FCanale-r4.png/single/240/240"),
+        LiveChannel("LB", "20 Mediaset", "20mediaset", "$IMG_BY_PREFIX%3A14caf546-269f-43b3-a4ba-97947a8d6ac3%2FCanale-20.png/single/240/240"),
+        LiveChannel("KI", "Iris", "iris", "$IMG_BY_PREFIX%3A2a469382-3575-491c-aef3-22d406f2ac3c%2FCanale-iris.png/single/240/240"),
+        LiveChannel("KA", "La5", "la5", "$IMG_BY_PREFIX%3A53112522-7290-4f57-98e9-d690bb16a8b8%2FCanale-la5.png/single/240/240"),
+        LiveChannel("B6", "Cine34", "cine34", "$IMG_BY_PREFIX%3A81502fd5-df16-4609-904f-8ac6292bd520%2FCanale-cine34.png/single/240/240"),
+        LiveChannel("FU", "Focus", "focus", "$IMG_BY_PREFIX%3A88c0bfb9-a265-400b-a50c-cb7e4ac20453%2FCanale-focus.png/single/240/240"),
+        LiveChannel("LT", "Top Crime", "topcrime", "$IMG_BY_PREFIX%3Ae8da0fb5-6b97-42b3-be87-886ffc081416%2FCanale-topcrime.png/single/240/240"),
+        LiveChannel("I2", "Italia 2", "italia2", "$IMG_BY_PREFIX%3Afb9292b4-f772-4c43-9d94-421255cac978%2FCanale-i2.png/single/240/240"),
+        LiveChannel("KQ", "Mediaset Extra", "mediasetextra", "$IMG_BY_PREFIX%3Aa1302374-a10c-453e-9159-429e3cd252d7%2FCanale-extra.png/single/240/240"),
+        LiveChannel("TS", "Twentyseven", "twentyseven", "$IMG_BY_PREFIX%3Af7b354af-0cce-42cc-b5b2-2a8ad30068b5%2FCanale-twentyseven27.png/single/240/240"),
+        LiveChannel("KB", "Boing", "kids", "$IMG_BY_PREFIX%3Af0a9bd4e-ca8c-4eec-a58b-018548963cc7%2FCanale-boing2.png/single/240/240"),
+        LiveChannel("LA", "Cartoonito", "kids", "$IMG_BY_PREFIX%3Aa6eaba17-9ef7-410f-835a-65d6ebb3053b%2FCanale-cartoonito.png/single/240/240"),
+        LiveChannel("KF", "TGCOM24", "video", "$IMG_BY_PREFIX%3A28e19adc-09a5-4e45-97e4-5dbe97f1bef1%2FCanale-tgcom.png/single/240/240"),
+        LiveChannel("MY", "Mediaset Italia", "mediaset-international", "$IMG_BY_PREFIX%3Ad30945f6-0fc2-430a-8caf-2763832e09ae%2FCanale-Mita-eu.png/single/240/240"),
+        LiveChannel("EC", "Radio 105 TV", "105.net", "$IMG_BY_PREFIX%3A973fdc37-6534-4567-a3df-d4c3a13595f8%2FCanale-radio105TV.png/single/240/240"),
+        LiveChannel("ER", "R101 TV", "r101_b7871969", "$IMG_BY_PREFIX%3A6d1d7323-bb98-4fbb-bb14-1c9fd364a710%2FCanale-r101tv.png/single/240/240"),
+        LiveChannel("EW", "Virgin Radio TV", "virginradio.it", "$IMG_BY_PREFIX%3Ae3ab66d2-2240-42b1-b06d-229968341cf6%2FCanale-virginradiotv.png/single/240/240"),
+        LiveChannel("BB", "Radio Monte Carlo TV", "radiomontecarlo.net", "$IMG_BY_PREFIX%3A60b9870c-b4a8-44d8-b0d0-4fb60f8e9841%2FCanale-rmctv.png/single/240/240"),
+        LiveChannel("U4", "Radio Norba TV", "radio-norba-tv", "$IMG_BY_PREFIX%3Af904db45-45c0-4ae1-b523-cb0ab4937751%2FCanale-radionorbatv.png/single/240/240")
     )
 
     private var indexCache: List<CatalogEntry> = emptyList()
@@ -142,7 +152,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     )
 
     private suspend fun getHtml(url: String, origin: String = originFor(url)): String? = try {
-        net.get(url, headers = mapOf("User-Agent" to UA_PC, "Referer" to "$origin/"), timeout = 25).text
+        net.get(url, headers = mapOf("User-Agent" to UA_PC, "Referer" to "$origin/"), timeout = 25).textLarge
     } catch (e: Exception) {
         null
     }
@@ -203,8 +213,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
     private fun parseSectionCards(htmlText: String, section: String): List<CatalogEntry> {
         val doc = Jsoup.parse(htmlText, MEDIASET_ORIGIN)
-        val out = mutableListOf<CatalogEntry>()
-        val seen = mutableSetOf<String>()
+        val merged = LinkedHashMap<String, CatalogEntry>()
 
         for (a in doc.select("a[href]")) {
             val href = a.attr("href").trim()
@@ -214,68 +223,100 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             if (!isSe && !isFilm) continue
 
             val fullUrl = MEDIASET_ORIGIN + href.substringBefore('?').substringBefore('#')
-            if (!seen.add(fullUrl)) continue
-
             val poster = pickCardPoster(a)
             val imgEl = a.selectFirst("img")
             val rawTitle = a.attr("title").ifBlank {
                 imgEl?.attr("alt").orEmpty().ifBlank { a.text().trim() }
-            }.ifBlank { titleFromSlug(href) }
-            val cleanTitle = cleanCardTitle(rawTitle).ifBlank { titleFromSlug(href) }
-            if (cleanTitle.isBlank()) continue
+            }
+            val cleanTitle = cleanCardTitle(rawTitle)
+            val prev = merged[fullUrl]
+            val finalPoster = prev?.poster ?: poster
+            val finalTitle = when {
+                prev == null -> cleanTitle.ifBlank { titleFromSlug(href) }
+                isGenericCtaTitle(prev.title) && cleanTitle.isNotBlank() && !isGenericCtaTitle(cleanTitle) -> cleanTitle
+                prev.poster == null && poster != null && cleanTitle.isNotBlank() -> cleanTitle
+                else -> prev.title
+            }
+            if (finalTitle.isBlank()) continue
 
-            poster?.let { posterCache[fullUrl] = it }
-            out.add(
-                CatalogEntry(
-                    title = cleanTitle,
-                    url = fullUrl,
-                    isSeries = isSe,
-                    poster = poster,
-                    section = section
-                )
+            finalPoster?.let { posterCache[fullUrl] = it }
+            merged[fullUrl] = CatalogEntry(
+                title = finalTitle,
+                url = fullUrl,
+                isSeries = isSe,
+                poster = finalPoster,
+                section = section
             )
         }
-        return out
+        return merged.values.toList()
+    }
+
+    private fun isGenericCtaTitle(title: String): Boolean {
+        val low = title.trim().lowercase()
+        return low.isBlank() || low == "guarda" || low == "scopri" || low == "scopri di più" || low == "play"
     }
 
     private fun parseWittyCards(htmlText: String): List<CatalogEntry> {
         val doc = Jsoup.parse(htmlText, WITTY_ORIGIN)
-        val out = mutableListOf<CatalogEntry>()
-        val seen = mutableSetOf<String>()
+        val labelByUrl = LinkedHashMap<String, String>()
+        val merged = LinkedHashMap<String, CatalogEntry>()
+
+        // 1. Collect human titles from header/menu (<span class="label">...</span>)
         for (a in doc.select("a[href]")) {
             val href = absUrl(a.attr("href"), WITTY_ORIGIN)
             if (!href.startsWith(WITTY_ORIGIN)) continue
             val path = runCatching { URI(href).path.trim('/') }.getOrNull().orEmpty()
-            if (path.isBlank() || path.contains('.') || path in WITTY_SKIP_PATHS) continue
             val segs = path.split('/').filter { it.isNotBlank() }
-            // Keep only top-level show pages (/uomini-e-donne/, /amici/, /temptation-island/),
-            // not random single clips linked on the homepage.
-            if (segs.size != 1) continue
+            if (segs.size != 1 || segs[0] in WITTY_SKIP_PATHS || path.contains('.')) continue
             val normUrl = "$WITTY_ORIGIN/${segs[0]}/"
-            if (!seen.add(normUrl)) continue
-            val poster = pickCardPoster(a)
+            val labelText = a.selectFirst("span.label")?.text()?.trim()
+                ?: a.attr("title").trim().ifBlank { a.text().trim() }
+            val clean = cleanCardTitle(labelText)
+            if (clean.length >= 2 && !labelByUrl.containsKey(normUrl)) {
+                labelByUrl[normUrl] = clean
+            }
+        }
+
+        // 2. Collect real show cards that carry a program poster (.poster-program-image img)
+        for (a in doc.select("a[href]")) {
+            val href = absUrl(a.attr("href"), WITTY_ORIGIN)
+            if (!href.startsWith(WITTY_ORIGIN)) continue
+            val path = runCatching { URI(href).path.trim('/') }.getOrNull().orEmpty()
+            if (path.isBlank() || path.contains('.')) continue
+            val segs = path.split('/').filter { it.isNotBlank() }
+            if (segs.size != 1 || segs[0] in WITTY_SKIP_PATHS) continue
+            val normUrl = "$WITTY_ORIGIN/${segs[0]}/"
+
+            val gridImg = a.selectFirst("div.poster-program-image img, div.poster-program-image")
+            val poster = gridImg?.let {
+                val el = if (it.tagName() == "img") it else it.selectFirst("img")
+                el?.attr("src")?.takeIf { s -> s.startsWith("http") }
+                    ?: el?.attr("data-src")?.takeIf { s -> s.startsWith("http") }
+            } ?: pickCardPoster(a)
+            if (gridImg == null && poster == null) continue
+
             val imgEl = a.selectFirst("img")
-            val title = a.attr("title").ifBlank {
-                imgEl?.attr("alt").orEmpty().ifBlank { a.text().trim() }
-            }.ifBlank { titleFromSlug(segs.last()) }
-            val cleanTitle = cleanCardTitle(title)
-            if (cleanTitle.length < 2) continue
-            poster?.let { posterCache[normUrl] = it }
-            out.add(
-                CatalogEntry(
-                    title = cleanTitle,
-                    url = normUrl,
-                    isSeries = true,
-                    poster = poster,
-                    section = "WittyTV"
-                )
+            val candidateTitle = cleanCardTitle(
+                labelByUrl[normUrl]
+                    ?: a.attr("title").ifBlank { imgEl?.attr("alt").orEmpty() }.ifBlank { titleFromSlug(segs[0]) }
+            ).ifBlank { titleFromSlug(segs[0]) }
+            val prev = merged[normUrl]
+            val finalPoster = prev?.poster ?: poster
+            val finalTitle = if (prev != null && prev.title.length >= candidateTitle.length) prev.title else candidateTitle
+            finalPoster?.let { posterCache[normUrl] = it }
+            merged[normUrl] = CatalogEntry(
+                title = finalTitle,
+                url = normUrl,
+                isSeries = true,
+                poster = finalPoster,
+                section = "WittyTV"
             )
         }
-        return out
+        return merged.values.toList()
     }
 
     private fun cleanCardTitle(raw: String): String =
-        raw.replace(Regex("\\s+"), " ").trim().take(120)
+        Parser.unescapeEntities(raw, false).replace(Regex("\\s+"), " ").trim().take(120)
 
     internal fun titleFromSlug(path: String): String {
         val noExt = path.trimEnd('/').substringAfterLast('/')
@@ -304,9 +345,21 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         }
 
         coroutineScope {
-            val ptvJob = async { getHtml("$MEDIASET_ORIGIN/programmitv")?.let { parseSectionCards(it, "Programmi TV") }.orEmpty() }
-            val ficJob = async { getHtml("$MEDIASET_ORIGIN/fiction")?.let { parseSectionCards(it, "Fiction e Serie TV") }.orEmpty() }
+            val ptvUrls = listOf(
+                "$MEDIASET_ORIGIN/programmitv",
+                "$MEDIASET_ORIGIN/browse/prima-serata_e5db2faff1de1c4001a7d05b7",
+                "$MEDIASET_ORIGIN/browse/daytime_e5db2fbb8a0e845001c3dc88a",
+                "$MEDIASET_ORIGIN/browse/i-programmi-e-le-serie-tv-del-momento_e5bd980f11de1c4001911d7d4"
+            )
+            val ficUrls = listOf(
+                "$MEDIASET_ORIGIN/fiction",
+                "$MEDIASET_ORIGIN/browse/le-fiction-da-rivedere_e6347e37929fbc80017497878"
+            )
+            val ptvJobs = ptvUrls.map { u -> async { getHtml(u)?.let { parseSectionCards(it, "Programmi TV") }.orEmpty() } }
+            val ficJobs = ficUrls.map { u -> async { getHtml(u)?.let { parseSectionCards(it, "Fiction e Serie TV") }.orEmpty() } }
             val cinJob = async { getHtml("$MEDIASET_ORIGIN/cinema")?.let { parseSectionCards(it, "Cinema") }.orEmpty() }
+            val docJob = async { getHtml("$MEDIASET_ORIGIN/documentari")?.let { parseSectionCards(it, "Documentari") }.orEmpty() }
+            val kidJob = async { getHtml("$MEDIASET_ORIGIN/kids")?.let { parseSectionCards(it, "Kids") }.orEmpty() }
             val wittyJob = async {
                 if (!MediasetSettings.showWitty) emptyList()
                 else getHtml("$WITTY_ORIGIN/", WITTY_ORIGIN)?.let { parseWittyCards(it) }.orEmpty()
@@ -326,9 +379,11 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 }.toList()
             }
 
-            addAll(ptvJob.await())
-            addAll(ficJob.await())
+            for (j in ptvJobs) addAll(j.await())
+            for (j in ficJobs) addAll(j.await())
             addAll(cinJob.await())
+            addAll(docJob.await())
+            addAll(kidJob.await())
             addAll(wittyJob.await())
             addAll(sitemapJob.await())
         }
@@ -368,8 +423,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 }
                 add(HomePageList("Dirette TV", liveCards))
             }
-            for (sec in listOf("Programmi TV", "Fiction e Serie TV", "Cinema", "WittyTV")) {
-                val cards = entries.filter { it.section == sec }.take(30).map { entryToCard(it) }
+            for (sec in listOf("Programmi TV", "Fiction e Serie TV", "Cinema", "Documentari", "Kids", "WittyTV")) {
+                val cards = entries.filter { it.section == sec }.map { entryToCard(it) }
                 if (cards.isNotEmpty()) add(HomePageList(sec, cards))
             }
         }
@@ -401,6 +456,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             ?: return entry.copy(title = cachedTitle ?: entry.title, poster = cachedPoster)
         val ogPoster = OG_IMAGE_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.startsWith("http") } ?: cachedPoster
         val ogTitle = OG_TITLE_REGEX.find(html)?.groupValues?.get(1)
+            ?.let { Parser.unescapeEntities(it, false) }
             ?.substringBefore("|")?.trim()?.takeIf { it.length >= 2 }
         if (ogPoster != null) posterCache[entry.url] = ogPoster
         if (ogTitle != null) titleCache[entry.url] = ogTitle
@@ -496,13 +552,14 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
         val doc = Jsoup.parse(htmlText, MEDIASET_ORIGIN)
         val ldJson = parseJsonLd(doc)
-        val title = ldJson?.path("name")?.asText("")?.ifBlank { null }
+        val title = (ldJson?.path("name")?.asText("")?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore("|")?.trim()
-            ?: titleFromSlug(url)
+            ?: titleFromSlug(url)).let { Parser.unescapeEntities(it, false) }
         val poster = ldJson?.path("image")?.path("url")?.asText("")?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-        val description = ldJson?.path("description")?.asText("")?.ifBlank { null }
-            ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
+        val description = (ldJson?.path("description")?.asText("")?.ifBlank { null }
+            ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null })
+            ?.let { Parser.unescapeEntities(it, false) }
 
         val seMatch = SE_ID_REGEX.find(url)
         val directGuid = GUID_REGEX.find(url)?.groupValues?.get(1)?.uppercase()
@@ -614,6 +671,81 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return sb.toString().trim()
     }
 
+    private fun readFirstJsonInt(text: String, key: String): Int {
+        val marker = "\"$key\":"
+        val idx = text.indexOf(marker)
+        if (idx < 0) return 0
+        var i = idx + marker.length
+        while (i < text.length && text[i] == ' ') i++
+        val start = i
+        while (i < text.length && text[i].isDigit()) i++
+        return if (i > start) text.substring(start, i).toIntOrNull() ?: 0 else 0
+    }
+
+    private fun formatDurationShort(seconds: Int): String {
+        if (seconds <= 0) return ""
+        val mins = ((seconds + 30) / 60).coerceAtLeast(1)
+        return if (mins >= 60) {
+            "${mins / 60}h${(mins % 60).toString().padStart(2, '0')}m"
+        } else {
+            "${mins}m"
+        }
+    }
+
+    private fun parseDurationText(raw: String): String {
+        val s = raw.trim()
+        val m = Regex("""(\d+)\s*MIN""", RegexOption.IGNORE_CASE).find(s)
+        if (m != null) {
+            val mins = m.groupValues[1].toIntOrNull() ?: 0
+            if (mins > 0) return formatDurationShort(mins * 60)
+        }
+        return ""
+    }
+
+    private fun parseIsoPublish(iso: String): Pair<Long, String> {
+        val trimmed = iso.trim()
+        if (trimmed.length < 10) return 0L to ""
+        return runCatching {
+            val cleaned = trimmed.replace(Regex("""\.\d+Z$"""), "Z")
+            val parser = SimpleDateFormat(
+                if (cleaned.endsWith("Z")) "yyyy-MM-dd'T'HH:mm:ss'Z'" else "yyyy-MM-dd'T'HH:mm:ss",
+                Locale.US
+            ).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val dt = parser.parse(cleaned.take(20)) ?: return@runCatching 0L to ""
+            val fmt = SimpleDateFormat("dd/MM/yy", Locale.ITALY).apply {
+                timeZone = TimeZone.getTimeZone("Europe/Rome")
+            }
+            dt.time to fmt.format(dt)
+        }.getOrDefault(0L to "")
+    }
+
+    private fun parseWittyTime(rawTime: String): Pair<Long, String> {
+        val norm = Parser.unescapeEntities(rawTime, false)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+        val m = Regex("""(\d{1,2})\s+([a-zàèéìòù]+)(?:\s+(\d{4}))?""").find(norm) ?: return 0L to ""
+        val day = m.groupValues[1].toIntOrNull() ?: return 0L to ""
+        val month = ITALIAN_MONTHS[m.groupValues[2]] ?: return 0L to ""
+        val year = m.groupValues[3].toIntOrNull()
+        val dd = day.toString().padStart(2, '0')
+        val mm = month.toString().padStart(2, '0')
+        if (year == null) return 0L to "$dd/$mm"
+        val ms = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Europe/Rome")
+            }.parse("$year-$mm-$dd")?.time ?: 0L
+        }.getOrDefault(0L)
+        return ms to "$dd/$mm/${(year % 100).toString().padStart(2, '0')}"
+    }
+
+    private fun formatEpisodeLabel(dateStr: String, durStr: String, rawTitle: String): String {
+        val clean = Parser.unescapeEntities(rawTitle, false).replace(Regex("\\s+"), " ").trim()
+        return listOf(dateStr, durStr, clean).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
     internal fun extractSeasonTabUrls(htmlText: String, seId: String, baseUrl: String): List<Pair<String, String>> {
         val currentNorm = baseUrl.substringBefore('?').substringBefore('#').trimEnd('/')
         val basePath = runCatching { URI(currentNorm).path.trim('/') }.getOrDefault("")
@@ -644,25 +776,40 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return out
     }
 
+    private data class RawEp(
+        val data: String,
+        val title: String,
+        val dateStr: String,
+        val durStr: String,
+        val description: String?,
+        val publishMs: Long,
+        val isClip: Boolean,
+        val origIdx: Int
+    )
+
     internal fun extractMediasetEpisodes(
         htmlText: String,
         seasonNumber: Int = 1,
         includeClips: Boolean = MediasetSettings.showClips
     ): List<Episode> {
         val next = extractNextPayload(htmlText)
-        val fullEpisodes = mutableListOf<Episode>()
-        val clips = mutableListOf<Episode>()
+        val fullItems = mutableListOf<RawEp>()
+        val clipItems = mutableListOf<RawEp>()
         val seenGuids = mutableSetOf<String>()
+        val matches = JSON_GUID_REGEX.findAll(next).toList()
 
-        // 1. Rich metadata from __next_f payload (cardTitle sits BEFORE "guid", url sits AFTER)
-        for (m in JSON_GUID_REGEX.findAll(next)) {
+        // 1. Rich metadata from __next_f payload (bound pre/post strictly between adjacent guid items)
+        for ((idx, m) in matches.withIndex()) {
             val guid = m.groupValues[1].uppercase()
             if (!seenGuids.add(guid)) continue
-            val pre = next.substring(maxOf(0, m.range.first - 1200), m.range.first)
-            val post = next.substring(m.range.last + 1, minOf(next.length, m.range.last + 1800))
+            val prevEnd = if (idx > 0) matches[idx - 1].range.last + 1 else 0
+            val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else next.length
+            val pre = next.substring(maxOf(prevEnd, m.range.first - 1200), m.range.first)
+            val post = next.substring(m.range.last + 1, minOf(nextStart, m.range.last + 2400))
 
             val epType = readFirstJsonString(post, "editorialType")
-            val isClip = epType.contains("clip", true) || CLIP_GUID_SUFFIX.containsMatchIn(guid)
+            val isClip = epType.contains("clip", true) || epType.contains("promo", true) ||
+                epType.contains("trailer", true) || CLIP_GUID_SUFFIX.containsMatchIn(guid)
             if (isClip && !includeClips) continue
             if (!isClip && seasonNumber == 0) continue
 
@@ -671,20 +818,32 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val cardTitle = readLastJsonString(pre, "cardTitle")
             val epMeta = readLastJsonString(pre, "cardEditorialMetadataV2")
             val epDesc = readFirstJsonString(post, "description")
-            val finalTitle = cardTitle.ifBlank { slugTitle }.ifBlank { guid }
+            val durSec = readFirstJsonInt(post, "duration")
+            val durStr = formatDurationShort(durSec).ifBlank {
+                parseDurationText(readFirstJsonString(post, "durationString"))
+            }
+            val (publishMs, dateStr) = parseIsoPublish(readFirstJsonString(post, "lastPublishDate"))
+            val cleanTitle = Parser.unescapeEntities(cardTitle.ifBlank { slugTitle }.ifBlank { guid }, false)
+            val fullDesc = listOf(epMeta, Parser.unescapeEntities(epDesc, false)).filter { it.isNotBlank() }.joinToString(" · ")
+                .ifBlank { null }
             val epOrigin = if (epUrl.contains("wittytv.it", true)) WITTY_ORIGIN else MEDIASET_ORIGIN
 
-            val ep = newEpisode("mediaset:vod:$guid|$epOrigin", {
-                this.name = if (epMeta.isNotBlank() && !finalTitle.contains(epMeta)) "$finalTitle ($epMeta)" else finalTitle
-                this.season = if (isClip) 0 else seasonNumber
-                this.episode = if (isClip) clips.size + 1 else fullEpisodes.size + 1
-                this.description = epDesc.ifBlank { null }
-            }, fix = false)
-            if (isClip) clips.add(ep) else fullEpisodes.add(ep)
+            val raw = RawEp(
+                data = "mediaset:vod:$guid|$epOrigin",
+                title = cleanTitle,
+                dateStr = dateStr,
+                durStr = durStr,
+                description = fullDesc,
+                publishMs = publishMs,
+                isClip = isClip,
+                origIdx = idx
+            )
+            if (isClip) clipItems.add(raw) else fullItems.add(raw)
         }
 
         // 2. Supplement with anchor href containing a video GUID (Mediaset /video/ or wittytv.it)
         val doc = Jsoup.parse(htmlText, MEDIASET_ORIGIN)
+        var extraIdx = matches.size
         for (a in doc.select("a[href]")) {
             val href = a.attr("href")
             if (!href.contains("/video/") && !href.contains("wittytv.it/")) continue
@@ -693,50 +852,147 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val isClip = CLIP_GUID_SUFFIX.containsMatchIn(guid)
             if (isClip && !includeClips) continue
             if (!isClip && seasonNumber == 0) continue
-            val label = a.text().trim().ifBlank { titleFromSlug(href) }
+            val label = Parser.unescapeEntities(a.text().trim(), false).ifBlank { titleFromSlug(href) }
             val epOrigin = if (href.contains("wittytv.it", true)) WITTY_ORIGIN else MEDIASET_ORIGIN
-            val ep = newEpisode("mediaset:vod:$guid|$epOrigin", {
-                this.name = label
-                this.season = if (isClip) 0 else seasonNumber
-                this.episode = if (isClip) clips.size + 1 else fullEpisodes.size + 1
-            }, fix = false)
-            if (isClip) clips.add(ep) else fullEpisodes.add(ep)
+            val raw = RawEp(
+                data = "mediaset:vod:$guid|$epOrigin",
+                title = label,
+                dateStr = "",
+                durStr = "",
+                description = null,
+                publishMs = 0L,
+                isClip = isClip,
+                origIdx = extraIdx++
+            )
+            if (isClip) clipItems.add(raw) else fullItems.add(raw)
         }
 
-        return fullEpisodes + clips
+        // Sort chronologically by broadcast release date (oldest -> newest)
+        val releaseOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+            .thenBy { it.publishMs }
+            .thenBy { it.origIdx }
+        val sortedFull = fullItems.sortedWith(releaseOrder).mapIndexed { i, r ->
+            newEpisode(r.data, {
+                this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
+                this.season = seasonNumber
+                this.episode = i + 1
+                this.description = r.description
+            }, fix = false)
+        }
+        val sortedClips = clipItems.sortedWith(releaseOrder).mapIndexed { i, r ->
+            newEpisode(r.data, {
+                this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
+                this.season = 0
+                this.episode = i + 1
+                this.description = r.description
+            }, fix = false)
+        }
+        return sortedFull + sortedClips
     }
 
     internal suspend fun loadWittyPage(url: String, htmlText: String): LoadResponse {
         val doc = Jsoup.parse(htmlText, WITTY_ORIGIN)
-        val title = doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore("|")?.trim()
-            ?: titleFromSlug(url)
+        val title = Parser.unescapeEntities(
+            doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore("|")?.trim()
+                ?: titleFromSlug(url),
+            false
+        )
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
-        val desc = doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
+        val desc = doc.selectFirst("meta[property=og:description]")?.attr("content")
+            ?.let { Parser.unescapeEntities(it, false) }?.ifBlank { null }
 
         val pathSegs = runCatching { URI(url).path.trim('/').split('/').filter { it.isNotBlank() } }.getOrDefault(emptyList())
         val showPath = pathSegs.firstOrNull().orEmpty()
-        val epLinks = doc.select("a[href]")
-            .map { absUrl(it.attr("href"), WITTY_ORIGIN) to it.text().trim() }
-            .filter { (href, _) ->
-                showPath.isNotBlank() && href.startsWith("$WITTY_ORIGIN/$showPath/") && href.trimEnd('/') != url.trimEnd('/')
+
+        val byHref = LinkedHashMap<String, RawEp>()
+        var idx = 0
+        for (a in doc.select("a[href]")) {
+            val href = absUrl(a.attr("href"), WITTY_ORIGIN).substringBefore('?').substringBefore('#')
+            if (showPath.isBlank() || !href.startsWith("$WITTY_ORIGIN/$showPath/") || href.trimEnd('/') == url.trimEnd('/')) continue
+
+            val slide = a.parent()
+            val durRaw = slide?.selectFirst(".duration span, .duration")?.text()?.trim().orEmpty()
+            val isFullFlag = durRaw.contains("PUNTATA", ignoreCase = true)
+            val durStr = parseDurationText(durRaw).ifBlank { if (isFullFlag) "Puntata" else "" }
+            val timeRaw = a.selectFirst("time")?.html()?.replace(Regex("<[^>]+>"), " ")
+                ?: a.selectFirst("time")?.text().orEmpty()
+            val (publishMs, dateStr) = parseWittyTime(timeRaw)
+            val heading = a.selectFirst("h3, h2, .title")?.text()?.trim().orEmpty()
+            val rawLabel = Parser.unescapeEntities(
+                heading.ifBlank { a.text().trim() }.ifBlank { titleFromSlug(href) },
+                false
+            )
+
+            val prev = byHref[href]
+            val candidate = RawEp(
+                data = "mediaset:witty:$href",
+                title = rawLabel,
+                dateStr = dateStr,
+                durStr = durStr,
+                description = null,
+                publishMs = publishMs,
+                isClip = !isFullFlag,
+                origIdx = prev?.origIdx ?: idx++
+            )
+            if (prev == null ||
+                (prev.dateStr.isBlank() && candidate.dateStr.isNotBlank()) ||
+                (prev.durStr.isBlank() && candidate.durStr.isNotBlank()) ||
+                (prev.title == titleFromSlug(href) && candidate.title.isNotBlank())
+            ) {
+                byHref[href] = candidate
             }
-            .distinctBy { it.first }
+        }
 
         // Top-level WittyTV show pages (/temptation-island/, /uomini-e-donne/) contain featured clip GUIDs,
         // so always treat them as TvSeries when episode/video links exist.
-        if (pathSegs.size <= 1 && epLinks.isNotEmpty()) {
-            val eps = epLinks.take(40).mapIndexed { i, (href, label) ->
-                newEpisode("mediaset:witty:$href", {
-                    this.name = label.ifBlank { titleFromSlug(href) }
-                    this.season = 1
-                    this.episode = i + 1
-                }, fix = false)
+        if (pathSegs.size <= 1 && byHref.isNotEmpty()) {
+            val items = byHref.values.toList()
+            val hasFull = items.any { !it.isClip }
+            val hasClip = items.any { it.isClip }
+            val splitSeasons = hasFull && hasClip && MediasetSettings.showClips
+
+            // Witty lists newest first; sort chronologically ascending (oldest -> newest release order)
+            val releaseOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+                .thenBy { it.publishMs }
+                .thenByDescending { it.origIdx }
+
+            val eps = mutableListOf<Episode>()
+            val seasonList = mutableListOf<SeasonData>()
+            if (splitSeasons) {
+                val fulls = items.filter { !it.isClip }.sortedWith(releaseOrder).takeLast(80)
+                val clips = items.filter { it.isClip }.sortedWith(releaseOrder).takeLast(80)
+                seasonList.add(SeasonData(1, "Puntate Intere"))
+                seasonList.add(SeasonData(0, "Clip ed Esterne"))
+                fulls.forEachIndexed { i, r ->
+                    eps.add(newEpisode(r.data, {
+                        this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
+                        this.season = 1
+                        this.episode = i + 1
+                    }, fix = false))
+                }
+                clips.forEachIndexed { i, r ->
+                    eps.add(newEpisode(r.data, {
+                        this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
+                        this.season = 0
+                        this.episode = i + 1
+                    }, fix = false))
+                }
+            } else {
+                val filtered = if (!MediasetSettings.showClips && hasFull) items.filter { !it.isClip } else items
+                seasonList.add(SeasonData(1, "WittyTV"))
+                filtered.sortedWith(releaseOrder).takeLast(120).forEachIndexed { i, r ->
+                    eps.add(newEpisode(r.data, {
+                        this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
+                        this.season = 1
+                        this.episode = i + 1
+                    }, fix = false))
+                }
             }
             return newTvSeriesLoadResponse(title, url, TvType.TvSeries, eps) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = poster
                 this.plot = desc
-                this.seasonNames = listOf(SeasonData(1, "WittyTV"))
+                this.seasonNames = seasonList
             }
         }
 
@@ -1105,6 +1361,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     companion object {
         private const val MEDIASET_ORIGIN = "https://mediasetinfinity.mediaset.it"
         private const val WITTY_ORIGIN = "https://www.wittytv.it"
+        private const val IMG_BY_PREFIX = "https://img-prod-api2.mediasetplay.mediaset.it/api/images/by/v5/ita/by"
         private const val LOGIN_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/idm/anonymous/login/v2.0"
         private const val PLAYBACK_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/playback/check/v2.0"
         private const val LICENSE_URL = "https://widevine.entitlement.theplatform.eu/wv/web/ModularDrm/getRawWidevineLicense"
@@ -1116,7 +1373,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private const val INDEX_TTL_MS = 30 * 60_000L
         private const val ROWS_TTL_MS = 20 * 60_000L
 
-        private val GUID_REGEX = Regex("\\b(F[A-Z0-9]{15})\\b", RegexOption.IGNORE_CASE)
+        private val GUID_REGEX = Regex("(?:^|[^A-Za-z0-9])(F[A-Z0-9]{15})(?=$|[^A-Za-z0-9])", RegexOption.IGNORE_CASE)
         private val CLIP_GUID_SUFFIX = Regex("C\\d{2}$")
         private val SE_ID_REGEX = Regex("_(SE\\d{12})\\b")
         private val LIVE_CODE_REGEX = Regex("_c([A-Z0-9]{2,4})\\b", RegexOption.IGNORE_CASE)
@@ -1130,11 +1387,30 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private val GUID_PAGE_PATTERNS = listOf(
             Regex("""guIDcurrentGlobal\s*=\s*["']([A-Z0-9]+)["']""", RegexOption.IGNORE_CASE),
             Regex("""programGuid(?:=|%3D)(F[A-Z0-9]{15})""", RegexOption.IGNORE_CASE),
-            Regex("""\b(F[A-Z0-9]{15})\b""", RegexOption.IGNORE_CASE)
+            Regex("""(?:^|[^A-Za-z0-9])(F[A-Z0-9]{15})(?=$|[^A-Za-z0-9])""", RegexOption.IGNORE_CASE)
         )
 
         private val WITTY_SKIP_PATHS = setOf(
-            "video", "programmi", "casting", "cookie-policy", "privacy-policy", "contatti"
+            "video", "programmi", "casting", "casting-amici", "cookie-policy", "cookiepolicy",
+            "privacy-policy", "privacy-informative", "privacy", "contatti", "chi-siamo",
+            "lavora-con-noi", "termini-di-servizio", "regolamentazione-per-opere-web",
+            "le-tue-liste", "livenow", "racconta-la-tua-storia", "televoto-tu-si-que-vales",
+            "program-evidenza", "i-video-piu-visti-di-witty", "extra", "allievi", "ajax", "test-2"
+        )
+
+        private val ITALIAN_MONTHS = mapOf(
+            "gennaio" to 1, "gen" to 1,
+            "febbraio" to 2, "feb" to 2,
+            "marzo" to 3, "mar" to 3,
+            "aprile" to 4, "apr" to 4,
+            "maggio" to 5, "mag" to 5,
+            "giugno" to 6, "giu" to 6,
+            "luglio" to 7, "lug" to 7,
+            "agosto" to 8, "ago" to 8,
+            "settembre" to 9, "set" to 9,
+            "ottobre" to 10, "ott" to 10,
+            "novembre" to 11, "nov" to 11,
+            "dicembre" to 12, "dic" to 12
         )
     }
 }
