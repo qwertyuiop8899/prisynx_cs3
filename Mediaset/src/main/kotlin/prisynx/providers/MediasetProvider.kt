@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SeasonData
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.newEpisode
@@ -117,6 +118,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     private var rowsCachedAt: Long = 0L
 
     private val posterCache = ConcurrentHashMap<String, String>()
+    private val titleCache = ConcurrentHashMap<String, String>()
 
     fun ownsUrl(url: String): Boolean {
         val trimmed = url.trim()
@@ -246,8 +248,10 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val path = runCatching { URI(href).path.trim('/') }.getOrNull().orEmpty()
             if (path.isBlank() || path.contains('.') || path in WITTY_SKIP_PATHS) continue
             val segs = path.split('/').filter { it.isNotBlank() }
-            if (segs.size !in 1..2) continue
-            val normUrl = "$WITTY_ORIGIN/${segs.joinToString("/")}/"
+            // Keep only top-level show pages (/uomini-e-donne/, /amici/, /temptation-island/),
+            // not random single clips linked on the homepage.
+            if (segs.size != 1) continue
+            val normUrl = "$WITTY_ORIGIN/${segs[0]}/"
             if (!seen.add(normUrl)) continue
             val poster = pickCardPoster(a)
             val imgEl = a.selectFirst("img")
@@ -261,7 +265,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 CatalogEntry(
                     title = cleanTitle,
                     url = normUrl,
-                    isSeries = segs.size == 1,
+                    isSeries = true,
                     poster = poster,
                     section = "WittyTV"
                 )
@@ -313,7 +317,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                     val loc = m.groupValues[1].trim()
                     if (!SE_ID_REGEX.containsMatchIn(loc)) return@mapNotNull null
                     CatalogEntry(
-                        title = titleFromSlug(loc),
+                        title = titleCache[loc] ?: titleFromSlug(loc),
                         url = loc,
                         isSeries = true,
                         poster = posterCache[loc],
@@ -387,18 +391,26 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
     // ------------------------------------------------------------ search
 
-    private suspend fun enrichPoster(entry: CatalogEntry): CatalogEntry {
-        if (!entry.poster.isNullOrBlank()) return entry
-        posterCache[entry.url]?.let { return entry.copy(poster = it) }
-        val html = withTimeoutOrNull(3_000L) { getHtml(entry.url, originFor(entry.url)) } ?: return entry
-        val og = OG_IMAGE_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.startsWith("http") } ?: return entry
-        posterCache[entry.url] = og
-        return entry.copy(poster = og)
+    private suspend fun enrichEntry(entry: CatalogEntry): CatalogEntry {
+        val cachedPoster = entry.poster?.takeIf { it.isNotBlank() } ?: posterCache[entry.url]
+        val cachedTitle = titleCache[entry.url]
+        if (cachedPoster != null && cachedTitle != null) {
+            return entry.copy(title = cachedTitle, poster = cachedPoster)
+        }
+        val html = withTimeoutOrNull(3_000L) { getHtml(entry.url, originFor(entry.url)) }
+            ?: return entry.copy(title = cachedTitle ?: entry.title, poster = cachedPoster)
+        val ogPoster = OG_IMAGE_REGEX.find(html)?.groupValues?.get(1)?.takeIf { it.startsWith("http") } ?: cachedPoster
+        val ogTitle = OG_TITLE_REGEX.find(html)?.groupValues?.get(1)
+            ?.substringBefore("|")?.trim()?.takeIf { it.length >= 2 }
+        if (ogPoster != null) posterCache[entry.url] = ogPoster
+        if (ogTitle != null) titleCache[entry.url] = ogTitle
+        return entry.copy(title = ogTitle ?: cachedTitle ?: entry.title, poster = ogPoster)
     }
 
     suspend fun searchNative(query: String): List<SearchResponse> = coroutineScope {
         val q = normalizeTitle(query)
         if (q.isBlank()) return@coroutineScope emptyList()
+        val qCompact = q.replace(" ", "")
         val tokens = q.split(' ').filter { it.isNotBlank() }
         val entries = buildIndex()
 
@@ -415,26 +427,41 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
         val topMatches = entries.mapNotNull { entry ->
             val norm = normalizeTitle(entry.title)
+            val normCompact = norm.replace(" ", "")
             val slugNorm = normalizeTitle(entry.url.substringAfterLast('/'))
-            val score = when {
-                norm == q -> 100
-                norm.startsWith(q) -> 80
-                tokens.all { norm.contains(it) } -> 60
-                tokens.all { slugNorm.contains(it) } -> 40
+            val baseScore = when {
+                norm == q || normCompact == qCompact -> 100
+                norm.startsWith(q) || normCompact.startsWith(qCompact) -> 80
+                tokens.all { norm.contains(it) } -> 65
+                tokens.all { slugNorm.contains(it) } -> 55
                 else -> 0
             }
-            if (score > 0) score to entry else null
+            if (baseScore == 0) return@mapNotNull null
+            // Prefer Mediaset Infinity series (_SE...) over WittyTV highlights when both exist
+            val bonus = if (entry.url.contains("_SE")) 30 else if (entry.isSeries) 10 else 0
+            (baseScore + bonus) to entry
         }.sortedByDescending { it.first }
             .take(20)
             .map { it.second }
 
         val enriched = topMatches.mapIndexed { idx, entry ->
             async {
-                if (idx < 8 && entry.poster.isNullOrBlank()) enrichPoster(entry) else entry
+                if (idx < 8 && (entry.poster.isNullOrBlank() || !titleCache.containsKey(entry.url))) {
+                    enrichEntry(entry)
+                } else {
+                    entry.copy(
+                        title = titleCache[entry.url] ?: entry.title,
+                        poster = entry.poster ?: posterCache[entry.url]
+                    )
+                }
             }
         }.awaitAll()
 
-        liveMatches + enriched.map { entryToCard(it, "[MS]") }
+        // Deduplicate same normalized title: keep the higher-ranked (Mediaset _SE wins over WittyTV)
+        val seenNames = mutableSetOf<String>()
+        val unique = enriched.filter { seenNames.add(normalizeTitle(it.title) + ":" + it.isSeries) }
+
+        liveMatches + unique.map { entryToCard(it, "[MS]") }
     }
 
     override suspend fun search(query: String): List<SearchResponse> = coroutineScope {
@@ -477,9 +504,9 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val description = ldJson?.path("description")?.asText("")?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
 
-        // Direct video / movie page (_F...)
+        val seMatch = SE_ID_REGEX.find(url)
         val directGuid = GUID_REGEX.find(url)?.groupValues?.get(1)?.uppercase()
-        if (directGuid != null && !SE_ID_REGEX.containsMatchIn(url)) {
+        if (directGuid != null && seMatch == null) {
             return newMovieLoadResponse(title, url, TvType.Movie, "mediaset:vod:$directGuid|$origin") {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = poster
@@ -487,8 +514,41 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        val episodes = extractMediasetEpisodes(htmlText)
-        if (episodes.isEmpty()) {
+        val currentFull = extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false)
+        val currentClips = if (MediasetSettings.showClips) {
+            extractMediasetEpisodes(htmlText, seasonNumber = 0, includeClips = true).filter { it.season == 0 }
+        } else emptyList()
+
+        // Fetch up to 4 previous seasons (sub-tabs matching ,ST... without ,sb...) in parallel
+        val seasonNamesList = mutableListOf<SeasonData>()
+        if (currentFull.isNotEmpty()) seasonNamesList.add(SeasonData(1, "Stagione Attuale"))
+        val extraSeasonEpisodes = if (seMatch != null) {
+            val seId = seMatch.groupValues[1]
+            val subTabs = extractSeasonTabUrls(htmlText, seId, url).take(4)
+            coroutineScope {
+                subTabs.mapIndexed { idx, (subUrl, label) ->
+                    val sNum = idx + 2
+                    async {
+                        val subHtml = withTimeoutOrNull(8_000L) { getHtml(subUrl, MEDIASET_ORIGIN) } ?: return@async null
+                        val eps = extractMediasetEpisodes(subHtml, seasonNumber = sNum, includeClips = false)
+                        if (eps.isEmpty()) null else Triple(sNum, label, eps)
+                    }
+                }.awaitAll().filterNotNull()
+            }
+        } else emptyList()
+
+        val allEpisodes = mutableListOf<Episode>()
+        allEpisodes.addAll(currentFull)
+        for ((sNum, sLabel, eps) in extraSeasonEpisodes) {
+            seasonNamesList.add(SeasonData(sNum, sLabel))
+            allEpisodes.addAll(eps)
+        }
+        if (currentClips.isNotEmpty()) {
+            seasonNamesList.add(SeasonData(0, "Clip e Servizi"))
+            allEpisodes.addAll(currentClips)
+        }
+
+        if (allEpisodes.isEmpty()) {
             val fallbackGuid = extractGuid(htmlText)
                 ?: throw ErrorLoadingException("Mediaset: nessun video trovato per $title")
             return newMovieLoadResponse(title, url, TvType.Movie, "mediaset:vod:$fallbackGuid|$origin") {
@@ -498,10 +558,11 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+        return newTvSeriesLoadResponse(title, url, TvType.TvSeries, allEpisodes) {
             this.posterUrl = poster
             this.backgroundPosterUrl = poster
             this.plot = description
+            if (seasonNamesList.isNotEmpty()) this.seasonNames = seasonNamesList
         }
     }
 
@@ -553,7 +614,41 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return sb.toString().trim()
     }
 
-    internal fun extractMediasetEpisodes(htmlText: String): List<Episode> {
+    internal fun extractSeasonTabUrls(htmlText: String, seId: String, baseUrl: String): List<Pair<String, String>> {
+        val currentNorm = baseUrl.substringBefore('?').substringBefore('#').trimEnd('/')
+        val basePath = runCatching { URI(currentNorm).path.trim('/') }.getOrDefault("")
+        val showPrefix = basePath.split('/').take(2).joinToString("/").substringBefore("_$seId")
+        val out = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+        val seenSt = mutableSetOf<String>()
+        val pat = Regex("""(/programmi-tv/[^"'\s\\<>]+_${Regex.escape(seId)},(ST\d{12}))""")
+        for (m in pat.findAll(htmlText)) {
+            val path = m.groupValues[1]
+            val stId = m.groupValues[2]
+            if (path.contains(",sb")) continue
+            val relSegs = path.trim('/').split('/')
+            // Real season pages are /programmi-tv/<show>/<season>_SE...,ST... (3 segments, not 4-segment sub-tabs)
+            if (relSegs.size != 3 || (showPrefix.isNotBlank() && !path.trim('/').startsWith("$showPrefix/"))) continue
+            if (!seenSt.add(stId)) continue
+            val full = (MEDIASET_ORIGIN + path).trimEnd('/')
+            if (full == currentNorm || !seen.add(full)) continue
+            val seg = relSegs[2].substringBefore("_$seId")
+            val label = seg.replace('-', ' ')
+                .replace(Regex("^(autunno|estate|primavera|inverno)(\\d{4})$", RegexOption.IGNORE_CASE)) {
+                    "${it.groupValues[1].replaceFirstChar { c -> c.titlecase() }} ${it.groupValues[2]}"
+                }
+                .replace(Regex("^(\\d{4})(\\d{4})$")) { "${it.groupValues[1]}/${it.groupValues[2]}" }
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            out.add(full to label)
+        }
+        return out
+    }
+
+    internal fun extractMediasetEpisodes(
+        htmlText: String,
+        seasonNumber: Int = 1,
+        includeClips: Boolean = MediasetSettings.showClips
+    ): List<Episode> {
         val next = extractNextPayload(htmlText)
         val fullEpisodes = mutableListOf<Episode>()
         val clips = mutableListOf<Episode>()
@@ -568,7 +663,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
             val epType = readFirstJsonString(post, "editorialType")
             val isClip = epType.contains("clip", true) || CLIP_GUID_SUFFIX.containsMatchIn(guid)
-            if (isClip && !MediasetSettings.showClips) continue
+            if (isClip && !includeClips) continue
+            if (!isClip && seasonNumber == 0) continue
 
             val epUrl = JSON_URL_REGEX.find(post)?.groupValues?.get(1).orEmpty()
             val slugTitle = epUrl.takeIf { it.isNotBlank() }?.let { titleFromSlug(it) }.orEmpty()
@@ -580,7 +676,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
             val ep = newEpisode("mediaset:vod:$guid|$epOrigin", {
                 this.name = if (epMeta.isNotBlank() && !finalTitle.contains(epMeta)) "$finalTitle ($epMeta)" else finalTitle
-                this.season = if (isClip) 2 else 1
+                this.season = if (isClip) 0 else seasonNumber
                 this.episode = if (isClip) clips.size + 1 else fullEpisodes.size + 1
                 this.description = epDesc.ifBlank { null }
             }, fix = false)
@@ -595,12 +691,13 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val guid = GUID_REGEX.find(href)?.groupValues?.get(1)?.uppercase() ?: continue
             if (!seenGuids.add(guid)) continue
             val isClip = CLIP_GUID_SUFFIX.containsMatchIn(guid)
-            if (isClip && !MediasetSettings.showClips) continue
+            if (isClip && !includeClips) continue
+            if (!isClip && seasonNumber == 0) continue
             val label = a.text().trim().ifBlank { titleFromSlug(href) }
             val epOrigin = if (href.contains("wittytv.it", true)) WITTY_ORIGIN else MEDIASET_ORIGIN
             val ep = newEpisode("mediaset:vod:$guid|$epOrigin", {
                 this.name = label
-                this.season = if (isClip) 2 else 1
+                this.season = if (isClip) 0 else seasonNumber
                 this.episode = if (isClip) clips.size + 1 else fullEpisodes.size + 1
             }, fix = false)
             if (isClip) clips.add(ep) else fullEpisodes.add(ep)
@@ -609,15 +706,15 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return fullEpisodes + clips
     }
 
-    private suspend fun loadWittyPage(url: String, htmlText: String): LoadResponse {
+    internal suspend fun loadWittyPage(url: String, htmlText: String): LoadResponse {
         val doc = Jsoup.parse(htmlText, WITTY_ORIGIN)
         val title = doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore("|")?.trim()
             ?: titleFromSlug(url)
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
         val desc = doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
 
-        val pageGuid = extractGuid(htmlText)
-        val showPath = runCatching { URI(url).path.trim('/').split('/').firstOrNull().orEmpty() }.getOrDefault("")
+        val pathSegs = runCatching { URI(url).path.trim('/').split('/').filter { it.isNotBlank() } }.getOrDefault(emptyList())
+        val showPath = pathSegs.firstOrNull().orEmpty()
         val epLinks = doc.select("a[href]")
             .map { absUrl(it.attr("href"), WITTY_ORIGIN) to it.text().trim() }
             .filter { (href, _) ->
@@ -625,7 +722,9 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
             .distinctBy { it.first }
 
-        if (epLinks.isNotEmpty() && pageGuid == null) {
+        // Top-level WittyTV show pages (/temptation-island/, /uomini-e-donne/) contain featured clip GUIDs,
+        // so always treat them as TvSeries when episode/video links exist.
+        if (pathSegs.size <= 1 && epLinks.isNotEmpty()) {
             val eps = epLinks.take(40).mapIndexed { i, (href, label) ->
                 newEpisode("mediaset:witty:$href", {
                     this.name = label.ifBlank { titleFromSlug(href) }
@@ -637,9 +736,11 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 this.posterUrl = poster
                 this.backgroundPosterUrl = poster
                 this.plot = desc
+                this.seasonNames = listOf(SeasonData(1, "WittyTV"))
             }
         }
 
+        val pageGuid = extractGuid(htmlText)
         val data = if (pageGuid != null) "mediaset:vod:$pageGuid|$WITTY_ORIGIN" else "mediaset:witty:$url"
         return newMovieLoadResponse(title, url, TvType.Movie, data) {
             this.posterUrl = poster
@@ -663,17 +764,28 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         if (variants.isEmpty()) return false
 
         val entries = buildIndex()
-        val match = entries.firstOrNull { entry ->
-            val norm = normalizeTitle(entry.title)
-            variants.any { v -> norm == v || (norm.contains(v) && entry.isSeries == ref.isTv) }
-        } ?: return false
+        val match = entries
+            .filter { entry ->
+                val norm = normalizeTitle(entry.title)
+                val compact = norm.replace(" ", "")
+                variants.any { v ->
+                    val vc = v.replace(" ", "")
+                    norm == v || compact == vc || (norm.contains(v) && entry.isSeries == ref.isTv)
+                }
+            }
+            .sortedByDescending { if (it.url.contains("_SE")) 1 else 0 }
+            .firstOrNull() ?: return false
 
         val htmlText = getHtml(match.url, originFor(match.url)) ?: return false
         if (!ref.isTv) {
             val guid = extractGuid(htmlText) ?: return false
             return resolveGuid(guid, originFor(match.url), isLive = false, label = match.title, pageUrl = match.url, callback = callback)
         }
-        val eps = extractMediasetEpisodes(htmlText)
+        val eps = if (originFor(match.url) == WITTY_ORIGIN) {
+            (loadWittyPage(match.url, htmlText) as? com.lagradost.cloudstream3.TvSeriesLoadResponse)?.episodes.orEmpty()
+        } else {
+            extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false)
+        }
         val idx = ((ref.episode ?: 1) - 1).coerceIn(0, maxOf(0, eps.size - 1))
         val target = eps.getOrNull(idx) ?: return false
         return loadLinks(target.data, false, subtitleCallback, callback)
@@ -1010,6 +1122,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private val LIVE_CODE_REGEX = Regex("_c([A-Z0-9]{2,4})\\b", RegexOption.IGNORE_CASE)
         private val LOC_REGEX = Regex("<loc>([^<]+)</loc>")
         private val OG_IMAGE_REGEX = Regex("<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        private val OG_TITLE_REGEX = Regex("<meta[^>]+property=[\"']og:title[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
 
         private val JSON_GUID_REGEX = Regex(""""guid":"(F[A-Z0-9]{15})"""")
         private val JSON_URL_REGEX = Regex(""""url":"(https?://(?:mediasetinfinity\.mediaset\.it|www\.wittytv\.it)/[^"]*F[A-Z0-9]{15}[^"]*)"""")
