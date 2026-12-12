@@ -78,6 +78,17 @@ object HubSettings {
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("prisynx_hub", Context.MODE_PRIVATE)
         DebridSettings.attach(context)
+        // If a previous session left every non-Mediaset provider off, restore defaults
+        // (all active except IlCorsaroViola).
+        if (!bool("sources_default_v42", false)) {
+            setBool("sources_default_v42", true)
+            val others = sources.filter { it.id != "mediaset" && it.id != "corsaroviola" }
+            if (others.none { isSourceEnabled(it.id) }) {
+                val editor = prefs?.edit()
+                sources.forEach { editor?.remove("source_on_${it.id}") }
+                editor?.apply()
+            }
+        }
         ProviderOptions.torrentMaxResults = torrentMax
         ProviderOptions.syncedOnly = syncedOnly
     }
@@ -101,7 +112,7 @@ object HubSettings {
         prefs?.edit()?.putString("source_order", order.joinToString(",") { it.id })?.apply()
     }
 
-    fun isSourceEnabled(id: String) = bool("source_on_$id", true)
+    fun isSourceEnabled(id: String) = bool("source_on_$id", id != "corsaroviola")
     fun setSourceEnabled(id: String, on: Boolean) = setBool("source_on_$id", on)
 
     fun enabledSources(): List<HubSource> = orderedSources().filter { isSourceEnabled(it.id) }
