@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import prisynx.providers.core.DebridSettings
 import prisynx.providers.core.ProviderOptions
+import prisynx.mediaset.MediasetSettings
 import prisynx.providers.AltadefinizioneProvider
 import prisynx.providers.AnimeSaturnProvider
 import prisynx.providers.AnimeUnityProvider
@@ -15,6 +16,7 @@ import prisynx.providers.EurostreamingProvider
 import prisynx.providers.FilmezProvider
 import prisynx.providers.GuardoserieProvider
 import prisynx.providers.KissKHProvider
+import prisynx.providers.MediasetProvider
 import prisynx.providers.MovyitaProvider
 import prisynx.providers.OnlineSerieTvProvider
 import prisynx.providers.PaCCProvider
@@ -52,6 +54,7 @@ object HubSettings {
         HubSource("corsaroviola", "IlCorsaroViola") { CorsaroViolaProvider() },
         HubSource("pacc", "PaCC") { PaCCProvider() },
         HubSource("realtime", "Real Time") { RealtimeProvider() },
+        HubSource("mediaset", "Mediaset") { MediasetProvider() },
         HubSource("toonitalia", "Toonitalia") { ToonitaliaProvider() },
         HubSource("animeunity", "AnimeUnity") { AnimeUnityProvider() },
         HubSource("animesaturn", "AnimeSaturn") { AnimeSaturnProvider() },
@@ -202,6 +205,19 @@ object HubSettings {
     fun isRealtimeRowEnabled(key: String) = bool("realtime_row_$key", true)
     fun setRealtimeRowEnabled(key: String, on: Boolean) = setBool("realtime_row_$key", on)
 
+    // ------------------------------------------------------------ Mediaset
+
+    var mediasetHome: Boolean
+        get() = bool("mediaset_home", true)
+        set(value) = setBool("mediaset_home", value)
+
+    var mediasetSearch: Boolean
+        get() = bool("mediaset_search", true)
+        set(value) = setBool("mediaset_search", value)
+
+    fun isMediasetRowEnabled(key: String) = bool("mediaset_row_$key", true)
+    fun setMediasetRowEnabled(key: String, on: Boolean) = setBool("mediaset_row_$key", on)
+
     // ------------------------------------------------------------ KissKH
 
     var kisskhHome: Boolean
@@ -242,6 +258,7 @@ object HubSettings {
         "kitsu" to "Anime (Kitsu)",
         "rai" to "RaiPlay",
         "realtime" to "Real Time",
+        "mediaset" to "Mediaset & WittyTV",
         "kisskh" to "KissKH"
     )
 
@@ -250,16 +267,20 @@ object HubSettings {
         val saved = prefs?.getString("home_order", null)
             ?.split(',')?.filter { it in ids }?.distinct() ?: emptyList()
         val fallback = if (topxFirst) {
-            listOf("topx", "tmdb", "kitsu", "rai", "realtime", "kisskh")
+            listOf("topx", "tmdb", "kitsu", "rai", "realtime", "mediaset", "kisskh")
         } else {
-            listOf("tmdb", "topx", "kitsu", "rai", "realtime", "kisskh")
+            listOf("tmdb", "topx", "kitsu", "rai", "realtime", "mediaset", "kisskh")
         }
-        // Older builds saved the order before Real Time existed: insert it
-        // right before KissKH instead of leaving it at the end.
+        // Older builds saved the order before Real Time / Mediaset existed: insert
+        // them right before KissKH instead of leaving them at the end.
         val order = saved.toMutableList()
         if (order.isNotEmpty() && "realtime" !in order) {
             val kisskh = order.indexOf("kisskh")
             if (kisskh >= 0) order.add(kisskh, "realtime") else order.add("realtime")
+        }
+        if (order.isNotEmpty() && "mediaset" !in order) {
+            val kisskh = order.indexOf("kisskh")
+            if (kisskh >= 0) order.add(kisskh, "mediaset") else order.add("mediaset")
         }
         return order + fallback.filter { it !in order }
     }
@@ -273,5 +294,6 @@ object HubSettings {
         ProviderOptions.torrentMaxResults = ProviderOptions.DEFAULT_TORRENT_MAX
         ProviderOptions.syncedOnly = true
         DebridSettings.reset()
+        MediasetSettings.reset()
     }
 }

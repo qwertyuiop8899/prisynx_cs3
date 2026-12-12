@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.runBlocking
+import prisynx.mediaset.MediasetSettings
 import prisynx.providers.core.Debrid
 import prisynx.providers.core.DebridSettings
 
@@ -49,7 +50,7 @@ object HubSettingsDialog {
     private const val OFF = 0xFF3A3347.toInt()
 
     private val tabs = listOf(
-        "Provider", "Home", "TopX", "Anime", "KissKH", "RaiPlay", "Real Time", "Debrid", "Altro"
+        "Provider", "Home", "TopX", "Anime", "KissKH", "RaiPlay", "Real Time", "Mediaset", "Debrid", "Altro"
     )
 
     private class Ui(val context: Context, val content: LinearLayout, val scroll: ScrollView) {
@@ -172,6 +173,7 @@ object HubSettingsDialog {
             "KissKH" -> kisskhTab(ui)
             "RaiPlay" -> raiTab(ui)
             "Real Time" -> realtimeTab(ui)
+            "Mediaset" -> mediasetTab(ui)
             "Debrid" -> debridTab(ui)
             else -> otherTab(ui)
         }
@@ -527,6 +529,97 @@ object HubSettingsDialog {
         }, rowParams(c))
     }
 
+    // ------------------------------------------------------------ Mediaset
+
+    private fun mediasetTab(ui: Ui) {
+        val c = ui.context
+        heading(ui, "Mediaset & WittyTV",
+            "Programmi, fiction, film, clip (es. Le Iene) e dirette TV di Mediaset Infinity e WittyTV (solo Italia o tramite EasyProxy).")
+        ui.content.addView(toggleRow(c, "Righe Mediaset in home", null,
+            get = { HubSettings.mediasetHome },
+            set = { HubSettings.mediasetHome = it }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Risultati Mediaset nella ricerca ([MS])", null,
+            get = { HubSettings.mediasetSearch },
+            set = { HubSettings.mediasetSearch = it }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Mostra canali Diretta TV", null,
+            get = { MediasetSettings.showLive },
+            set = {
+                MediasetSettings.showLive = it
+                MediasetHub.clearCache()
+            }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Mostra Clip e Servizi nei programmi", null,
+            get = { MediasetSettings.showClips },
+            set = { MediasetSettings.showClips = it }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Includi programmi WittyTV", null,
+            get = { MediasetSettings.showWitty },
+            set = {
+                MediasetSettings.showWitty = it
+                MediasetHub.clearCache()
+            }
+        ), rowParams(c))
+
+        heading(ui, "Righe Mediaset in home", "Scegli quali righe mostrare nella home.")
+        asyncList(ui,
+            load = { runBlocking { MediasetHub.rows() }.map { MediasetHub.key(it) to it.name } },
+            isOn = { HubSettings.isMediasetRowEnabled(it) },
+            setOn = { key, on -> HubSettings.setMediasetRowEnabled(key, on) },
+            empty = "Mediaset non raggiungibile (serve connessione italiana o EasyProxy)."
+        )
+        ui.content.addView(actionRow(c, "Ricarica righe Mediaset", null) {
+            MediasetHub.clearCache()
+            refresh(ui)
+        }, rowParams(c))
+
+        heading(ui, "EasyProxy (opzionale)",
+            "Solo se guardi dall'estero o su box senza Widevine: lascia vuoto per usare il Widevine nativo di Android.")
+        val proxyUrl = MediasetSettings.easyProxyUrl
+        ui.content.addView(actionRow(c, "EasyProxy URL",
+            if (proxyUrl.isBlank()) "Non impostato (Widevine nativo)" else shorten(proxyUrl)) {
+            editMediasetProxy(ui, isPassword = false)
+        }, rowParams(c))
+        val hasPw = MediasetSettings.easyProxyPassword.isNotBlank()
+        ui.content.addView(actionRow(c, "EasyProxy Password",
+            if (hasPw) "Salvata" else "Nessuna") {
+            editMediasetProxy(ui, isPassword = true)
+        }, rowParams(c))
+    }
+
+    private fun editMediasetProxy(ui: Ui, isPassword: Boolean) {
+        val c = ui.context
+        val input = EditText(c).apply {
+            setText(if (isPassword) MediasetSettings.easyProxyPassword else MediasetSettings.easyProxyUrl)
+            hint = if (isPassword) "api_password EasyProxy" else "https://esempio-easyproxy.hf.space"
+            setSingleLine(true)
+            inputType = if (isPassword) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            }
+            setSelectAllOnFocus(true)
+        }
+        val box = FrameLayout(c).apply {
+            setPadding(dp(c, 20), dp(c, 8), dp(c, 20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(c)
+            .setTitle(if (isPassword) "EasyProxy Password" else "EasyProxy URL")
+            .setView(box)
+            .setPositiveButton("Salva") { _, _ ->
+                if (isPassword) {
+                    MediasetSettings.easyProxyPassword = input.text.toString()
+                } else {
+                    MediasetSettings.easyProxyUrl = input.text.toString()
+                }
+                refresh(ui)
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
     // ------------------------------------------------------------ Debrid
 
     private fun debridTab(ui: Ui) {
@@ -708,6 +801,7 @@ object HubSettingsDialog {
                     TopX.clearCache()
                     KissKHHub.clearCache()
                     RealtimeHub.clearCache()
+                    MediasetHub.clearCache()
                     toast(c, "Impostazioni ripristinate")
                     refresh(ui)
                 }

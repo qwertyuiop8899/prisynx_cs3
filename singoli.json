@@ -1,6 +1,6 @@
 {
   "name": "PriSynx Provider singoli",
-  "description": "PriSynx: ogni provider come estensione separata (VixSrc, VidxGo, PaCC, Guardoserie, Altadefinizione, RealTime, Toonitalia, IlCorsaroViola, AnimeUnity, AnimeSaturn, AnimeWorld, Filmez, OnlineSerieTV, CB01, Eurostreaming, MovyITA, DualSync, RaiPlay, KissKH).",
+  "description": "PriSynx: ogni provider come estensione separata (VixSrc, VidxGo, PaCC, Guardoserie, Altadefinizione, RealTime, Mediaset, Toonitalia, IlCorsaroViola, AnimeUnity, AnimeSaturn, AnimeWorld, Filmez, OnlineSerieTV, CB01, Eurostreaming, MovyITA, DualSync, RaiPlay, KissKH).",
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/builds/plugins-singoli.json"

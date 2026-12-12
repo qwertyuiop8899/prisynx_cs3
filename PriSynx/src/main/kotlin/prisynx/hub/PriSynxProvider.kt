@@ -41,6 +41,9 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             val realtimeJob = async {
                 if (page <= 1 && HubSettings.realtimeHome) realtimeRows() else emptyList()
             }
+            val mediasetJob = async {
+                if (page <= 1 && HubSettings.mediasetHome) mediasetRows() else emptyList()
+            }
             val kitsuJob = async { if (HubSettings.kitsuHome) kitsuRows(page) else emptyList() }
             val kisskhJob = async {
                 if (HubSettings.kisskhHome) KissKHHub.rows(page) else KissKHHub.Home.EMPTY
@@ -50,6 +53,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             val topx = topxJob.await()
             val rai = raiJob.await()
             val realtime = realtimeJob.await()
+            val mediaset = mediasetJob.await()
             val kitsu = kitsuJob.await()
             val kisskh = kisskhJob.await()
             val groups = mapOf(
@@ -58,6 +62,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
                 "kitsu" to kitsu,
                 "rai" to rai,
                 "realtime" to realtime,
+                "mediaset" to mediaset,
                 "kisskh" to KissKHHub.visibleRows(kisskh.rows)
             )
             val lists = HubSettings.homeOrder().flatMap { groups[it].orEmpty() }
@@ -76,6 +81,10 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     private suspend fun realtimeRows(): List<HomePageList> =
         RealtimeHub.visibleRows(RealtimeHub.rows())
             .map { HomePageList("Real Time · ${it.name}", it.list) }
+
+    private suspend fun mediasetRows(): List<HomePageList> =
+        MediasetHub.visibleRows(MediasetHub.rows())
+            .map { HomePageList("Mediaset · ${it.name}", it.list) }
 
     // ------------------------------------------------------------ Anime (Kitsu)
 
@@ -139,6 +148,16 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
                 }
             } ?: emptyList()
         }
+        val mediaset = async {
+            if (!HubSettings.mediasetSearch) emptyList()
+            else withTimeoutOrNull(MEDIASET_TIMEOUT_MS) {
+                try {
+                    MediasetHub.api.searchNative(query)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            } ?: emptyList()
+        }
         val kisskh = async {
             if (!HubSettings.kisskhSearch) emptyList()
             else withTimeoutOrNull(KISSKH_TIMEOUT_MS) {
@@ -158,7 +177,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         } catch (e: Exception) {
             emptyList()
         }
-        tmdb + kitsu.await() + rai.await() + realtime.await() + kisskh.await()
+        tmdb + kitsu.await() + rai.await() + realtime.await() + mediaset.await() + kisskh.await()
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -172,6 +191,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         if (KitsuRef.parse(url) != null) return super.load(url)
         if (KissKHHub.isKissUrl(url)) return KissKHHub.api.load(url)
         if (RealtimeHub.isNativeUrl(url)) return RealtimeHub.api.load(url)
+        if (MediasetHub.isNativeUrl(url)) return MediasetHub.api.load(url)
         return RaiHub.api.load(url)
             ?: throw com.lagradost.cloudstream3.ErrorLoadingException("RaiPlay: contenuto non disponibile")
     }
@@ -190,6 +210,9 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         }
         if (RealtimeHub.isNativeUrl(data)) {
             return RealtimeHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
+        }
+        if (MediasetHub.isNativeUrl(data)) {
+            return MediasetHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
         }
         return RaiHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
     }
@@ -300,6 +323,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         const val SOURCE_TIMEOUT_MS = 60_000L
         const val RAI_TIMEOUT_MS = 20_000L
         const val REALTIME_TIMEOUT_MS = 20_000L
+        const val MEDIASET_TIMEOUT_MS = 20_000L
         const val KISSKH_TIMEOUT_MS = 20_000L
     }
 }
