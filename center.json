@@ -1,6 +1,7 @@
 {
   "name": "PriSynx Center",
   "description": "Live, streaming, P2P e debrid.",
+  "iconUrl": "https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/main/assets/logos/IlCorsaroViola.png",
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/builds/plugins-center.json"
