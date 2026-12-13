@@ -1428,13 +1428,12 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        // 2. DASH (1080p HD Widevine CENC first, then selector fallback; clear DASH upgrades to HD when available)
-        val dashAssetTypes = buildDashAssetTypes(defaultAssetTypes)
+        // 2. DASH (authorized selector Widevine CENC 720p; clear DASH upgrades to 1080p HD when available)
         val dashRef = fetchSmilSrc(
             selectorUrl = selectorUrl,
             bearer = session.bearer,
             formats = defaultFormats,
-            assetTypes = dashAssetTypes,
+            assetTypes = defaultAssetTypes,
             publicUrl = publicUrl,
             headers = mediaHdrs,
             preferredGuid = idOrCode
@@ -1531,15 +1530,6 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return emitted > 0
     }
 
-    private fun buildDashAssetTypes(defaultAssetTypes: String): String = buildString {
-        append(HD_WIDEVINE_PREFIX)
-        append(':')
-        append(defaultAssetTypes)
-        if (!defaultAssetTypes.contains("HR,widevine", ignoreCase = true)) {
-            append(":HR,widevine:HR,geoIT|geoNo")
-        }
-    }
-
     private fun bestMpdHeight(mpdText: String): Int =
         MPD_HEIGHT_REGEX.findAll(mpdText).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
 
@@ -1632,8 +1622,6 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private const val LOGIN_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/idm/anonymous/login/v2.0"
         private const val PLAYBACK_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/playback/check/v2.0"
         private const val LICENSE_URL = "https://widevine.entitlement.theplatform.eu/wv/web/ModularDrm/getRawWidevineLicense"
-        private const val HD_WIDEVINE_PREFIX =
-            "HD,widevine:HD,widevine,geoIT|geoNo:HD,browser,widevine,geoIT|geoNo"
         private const val CLEAR_HLS_ASSET_TYPES =
             "HD,browser,geoIT|geoNo:HD,geoIT|geoNo:HD:" +
                 "HR,browser,geoIT|geoNo:HR,geoIT|geoNo:" +

@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 cloudstream {
     description = "Mediaset Infinity e WittyTV: dirette TV, programmi, fiction, film e clip (Widevine nativo, flussi in chiaro e fallback EasyProxy opzionale)."
