@@ -89,6 +89,17 @@ object HubSettings {
                 editor?.apply()
             }
         }
+        // Keep initial Home lightweight (TopX Italia + TMDB only) so TV/FireStick devices
+        // with low RAM do not crash on startup; users can still re-enable any catalog in Home.
+        if (!bool("home_default_v48", false)) {
+            setBool("home_default_v48", true)
+            topxMondo = false
+            raiHome = false
+            realtimeHome = false
+            mediasetHome = false
+            kisskhHome = false
+            kitsuHome = false
+        }
         ProviderOptions.torrentMaxResults = torrentMax
         ProviderOptions.syncedOnly = syncedOnly
     }
@@ -128,6 +139,10 @@ object HubSettings {
 
     // ------------------------------------------------------------ TMDB rows
 
+    var tmdbHome: Boolean
+        get() = bool("tmdb_home", true)
+        set(value) = setBool("tmdb_home", value)
+
     fun isTmdbRowEnabled(row: HubTmdbRow) = bool("tmdb_on_${row.id}", row.defaultOn)
     fun setTmdbRowEnabled(row: HubTmdbRow, on: Boolean) = setBool("tmdb_on_${row.id}", on)
 
@@ -136,6 +151,10 @@ object HubSettings {
     var topxEnabled: Boolean
         get() = bool("topx_on", true)
         set(value) = setBool("topx_on", value)
+
+    var topxMondo: Boolean
+        get() = bool("topx_mondo", false)
+        set(value) = setBool("topx_mondo", value)
 
     var topxFirst: Boolean
         get() = bool("topx_first", true)
@@ -193,7 +212,7 @@ object HubSettings {
     // ------------------------------------------------------------ RaiPlay
 
     var raiHome: Boolean
-        get() = bool("rai_home", true)
+        get() = bool("rai_home", false)
         set(value) = setBool("rai_home", value)
 
     var raiSearch: Boolean
@@ -206,7 +225,7 @@ object HubSettings {
     // ------------------------------------------------------------ Real Time
 
     var realtimeHome: Boolean
-        get() = bool("realtime_home", true)
+        get() = bool("realtime_home", false)
         set(value) = setBool("realtime_home", value)
 
     var realtimeSearch: Boolean
@@ -219,7 +238,7 @@ object HubSettings {
     // ------------------------------------------------------------ Mediaset
 
     var mediasetHome: Boolean
-        get() = bool("mediaset_home", true)
+        get() = bool("mediaset_home", false)
         set(value) = setBool("mediaset_home", value)
 
     var mediasetSearch: Boolean
@@ -232,7 +251,7 @@ object HubSettings {
     // ------------------------------------------------------------ KissKH
 
     var kisskhHome: Boolean
-        get() = bool("kisskh_home", true)
+        get() = bool("kisskh_home", false)
         set(value) = setBool("kisskh_home", value)
 
     var kisskhSearch: Boolean
@@ -246,7 +265,7 @@ object HubSettings {
     // ------------------------------------------------------------ Anime (Kitsu)
 
     var kitsuHome: Boolean
-        get() = bool("kitsu_home", true)
+        get() = bool("kitsu_home", false)
         set(value) = setBool("kitsu_home", value)
 
     var kitsuSearch: Boolean
@@ -294,6 +313,53 @@ object HubSettings {
             if (kisskh >= 0) order.add(kisskh, "mediaset") else order.add("mediaset")
         }
         return order + fallback.filter { it !in order }
+    }
+
+    fun extraHomeCatalogs(): List<String> = buildList {
+        if (topxMondo) add("TopX Mondo")
+        if (kitsuHome) add("Anime (Kitsu)")
+        if (raiHome) add("RaiPlay")
+        if (realtimeHome) add("Real Time")
+        if (mediasetHome) add("Mediaset")
+        if (kisskhHome) add("KissKH")
+    }
+
+    fun hasExtraHomeCatalogs(): Boolean =
+        topxMondo || kitsuHome || raiHome || realtimeHome || mediasetHome || kisskhHome
+
+    fun isHomeGroupEnabled(id: String): Boolean = when (id) {
+        "topx" -> topxEnabled
+        "tmdb" -> tmdbHome && tmdbRows.any { isTmdbRowEnabled(it) }
+        "kitsu" -> kitsuHome
+        "rai" -> raiHome
+        "realtime" -> realtimeHome
+        "mediaset" -> mediasetHome
+        "kisskh" -> kisskhHome
+        else -> false
+    }
+
+    fun setAllHomeCatalogs(on: Boolean) {
+        topxEnabled = on
+        topxMondo = on
+        tmdbHome = on
+        tmdbRows.forEach { setTmdbRowEnabled(it, on) }
+        kitsuHome = on
+        raiHome = on
+        realtimeHome = on
+        mediasetHome = on
+        kisskhHome = on
+    }
+
+    fun applyEssentialHomePreset() {
+        topxEnabled = true
+        topxMondo = false
+        tmdbHome = true
+        tmdbRows.forEach { setTmdbRowEnabled(it, it.defaultOn) }
+        kitsuHome = false
+        raiHome = false
+        realtimeHome = false
+        mediasetHome = false
+        kisskhHome = false
     }
 
     fun saveHomeOrder(order: List<String>) {

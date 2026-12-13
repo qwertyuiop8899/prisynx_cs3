@@ -30,6 +30,8 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -213,7 +215,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     }
 
     private fun parseSectionCards(htmlText: String, section: String): List<CatalogEntry> {
-        val doc = Jsoup.parse(htmlText, MEDIASET_ORIGIN)
+        val compact = HTML_BLOAT_REGEX.replace(htmlText, "")
+        val doc = Jsoup.parse(compact, MEDIASET_ORIGIN)
         val merged = LinkedHashMap<String, CatalogEntry>()
 
         for (a in doc.select("a[href]")) {
@@ -356,17 +359,18 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 "$MEDIASET_ORIGIN/fiction",
                 "$MEDIASET_ORIGIN/browse/le-fiction-da-rivedere_e6347e37929fbc80017497878"
             )
-            val ptvJobs = ptvUrls.map { u -> async { getHtml(u)?.let { parseSectionCards(it, "Programmi TV") }.orEmpty() } }
-            val ficJobs = ficUrls.map { u -> async { getHtml(u)?.let { parseSectionCards(it, "Fiction e Serie TV") }.orEmpty() } }
-            val cinJob = async { getHtml("$MEDIASET_ORIGIN/cinema")?.let { parseSectionCards(it, "Cinema") }.orEmpty() }
-            val docJob = async { getHtml("$MEDIASET_ORIGIN/documentari")?.let { parseSectionCards(it, "Documentari") }.orEmpty() }
-            val kidJob = async { getHtml("$MEDIASET_ORIGIN/kids")?.let { parseSectionCards(it, "Kids") }.orEmpty() }
+            val gate = Semaphore(2)
+            val ptvJobs = ptvUrls.map { u -> async { gate.withPermit { getHtml(u)?.let { parseSectionCards(it, "Programmi TV") }.orEmpty() } } }
+            val ficJobs = ficUrls.map { u -> async { gate.withPermit { getHtml(u)?.let { parseSectionCards(it, "Fiction e Serie TV") }.orEmpty() } } }
+            val cinJob = async { gate.withPermit { getHtml("$MEDIASET_ORIGIN/cinema")?.let { parseSectionCards(it, "Cinema") }.orEmpty() } }
+            val docJob = async { gate.withPermit { getHtml("$MEDIASET_ORIGIN/documentari")?.let { parseSectionCards(it, "Documentari") }.orEmpty() } }
+            val kidJob = async { gate.withPermit { getHtml("$MEDIASET_ORIGIN/kids")?.let { parseSectionCards(it, "Kids") }.orEmpty() } }
             val wittyJob = async {
                 if (!MediasetSettings.showWitty) emptyList()
-                else getHtml("$WITTY_ORIGIN/", WITTY_ORIGIN)?.let { parseWittyCards(it) }.orEmpty()
+                else gate.withPermit { getHtml("$WITTY_ORIGIN/", WITTY_ORIGIN)?.let { parseWittyCards(it) }.orEmpty() }
             }
             val sitemapJob = async {
-                val xml = getHtml("$MEDIASET_ORIGIN/sitemapSeries_0.xml") ?: return@async emptyList()
+                val xml = gate.withPermit { getHtml("$MEDIASET_ORIGIN/sitemapSeries_0.xml") } ?: return@async emptyList()
                 LOC_REGEX.findAll(xml).mapNotNull { m ->
                     val loc = m.groupValues[1].trim()
                     if (!SE_ID_REGEX.containsMatchIn(loc)) return@mapNotNull null
@@ -1813,6 +1817,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
         private const val INDEX_TTL_MS = 30 * 60_000L
         private const val ROWS_TTL_MS = 20 * 60_000L
+        private val HTML_BLOAT_REGEX = Regex("<(script|style|svg)\\b[^>]*>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE)
 
         private val GUID_REGEX = Regex("(?:^|[^A-Za-z0-9])(F[A-Z0-9]{15})(?=$|[^A-Za-z0-9])", RegexOption.IGNORE_CASE)
         private val CLIP_GUID_SUFFIX = Regex("C\\d{2}$")

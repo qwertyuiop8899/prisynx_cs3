@@ -262,6 +262,105 @@ object HubSettingsDialog {
 
     private fun homeTab(ui: Ui) {
         val c = ui.context
+        heading(
+            ui,
+            "Cataloghi in Home",
+            "Scegli quali cataloghi mostrare all'avvio. Di default restano attivi solo TopX Italia e TMDB (la ricerca resta attiva per tutto)."
+        )
+
+        val bulk = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        bulk.addView(actionRow(c, "Attiva tutti", null) {
+            HubSettings.setAllHomeCatalogs(true)
+            refresh(ui, "home_all")
+        }.apply { tag = "home_all" }, weightParams(c, right = 8))
+        bulk.addView(actionRow(c, "Disattiva tutti", null) {
+            HubSettings.setAllHomeCatalogs(false)
+            refresh(ui, "home_none")
+        }.apply { tag = "home_none" }, weightParams(c, left = 8))
+        ui.content.addView(bulk, rowParams(c))
+
+        ui.content.addView(actionRow(
+            c,
+            "Solo leggeri (TopX Italia + TMDB)",
+            "Ripristina i cataloghi consigliati per Fire TV e dispositivi con poca RAM"
+        ) {
+            HubSettings.applyEssentialHomePreset()
+            refresh(ui, "home_essential")
+        }.apply { tag = "home_essential" }, rowParams(c))
+
+        val disclaimer = ramDisclaimerBanner(c)
+        ui.content.addView(disclaimer, rowParams(c))
+
+        fun addCatalogToggle(
+            title: String,
+            subtitle: String?,
+            get: () -> Boolean,
+            set: (Boolean) -> Unit
+        ) {
+            ui.content.addView(toggleRow(c, title, subtitle, get) { on ->
+                set(on)
+                paintRamDisclaimer(disclaimer)
+            }, rowParams(c))
+        }
+
+        addCatalogToggle(
+            "TopX Italia",
+            "Classifiche italiane TopX (Film e Serie)",
+            get = { HubSettings.topxEnabled },
+            set = { HubSettings.topxEnabled = it }
+        )
+        addCatalogToggle(
+            "TopX (Mondo)",
+            "14 classifiche globali · disattivato di default per risparmiare RAM",
+            get = { HubSettings.topxMondo },
+            set = { HubSettings.topxMondo = it }
+        )
+        addCatalogToggle(
+            "Anime (Kitsu)",
+            "Righe anime Kitsu in Home (ricerca anime sempre attiva)",
+            get = { HubSettings.kitsuHome },
+            set = { HubSettings.kitsuHome = it }
+        )
+        addCatalogToggle(
+            "RaiPlay",
+            "Righe RaiPlay in Home (ricerca Rai sempre attiva)",
+            get = { HubSettings.raiHome },
+            set = { HubSettings.raiHome = it }
+        )
+        addCatalogToggle(
+            "Real Time",
+            "Righe Real Time / NOVE / DMAX in Home (ricerca sempre attiva)",
+            get = { HubSettings.realtimeHome },
+            set = { HubSettings.realtimeHome = it }
+        )
+        addCatalogToggle(
+            "Mediaset & WittyTV",
+            "Cataloghi Mediaset in Home (ricerca [MS] sempre attiva)",
+            get = { HubSettings.mediasetHome },
+            set = { HubSettings.mediasetHome = it }
+        )
+        addCatalogToggle(
+            "KissKH",
+            "Righe drama asiatici KissKH in Home (ricerca sempre attiva)",
+            get = { HubSettings.kisskhHome },
+            set = {
+                HubSettings.kisskhHome = it
+                KissKHHub.clearCache()
+            }
+        )
+        addCatalogToggle(
+            "Cataloghi TMDB",
+            "Mostra le righe TMDB selezionate qui sotto",
+            get = { HubSettings.tmdbHome },
+            set = { HubSettings.tmdbHome = it }
+        )
+        HubSettings.tmdbRows.forEach { row ->
+            ui.content.addView(toggleRow(c, "TMDB · ${row.row.name}", null,
+                get = { HubSettings.isTmdbRowEnabled(row) },
+                set = { HubSettings.setTmdbRowEnabled(row, it) }
+            ), rowParams(c))
+        }
+
         heading(ui, "Ordine delle sezioni", "Cosa compare per primo nella home di PriSynx.")
         val order = HubSettings.homeOrder()
         val labels = HubSettings.homeGroups.toMap()
@@ -285,14 +384,6 @@ object HubSettingsDialog {
                 }
             ), rowParams(c))
         }
-
-        heading(ui, "Cataloghi TMDB", "Righe della home basate su TMDB.")
-        HubSettings.tmdbRows.forEach { row ->
-            ui.content.addView(toggleRow(c, row.row.name, null,
-                get = { HubSettings.isTmdbRowEnabled(row) },
-                set = { HubSettings.setTmdbRowEnabled(row, it) }
-            ), rowParams(c))
-        }
     }
 
     // ------------------------------------------------------------ TopX
@@ -300,9 +391,19 @@ object HubSettingsDialog {
     private fun topxTab(ui: Ui) {
         val c = ui.context
         heading(ui, "TopX", "Cataloghi da topx.stremio-italia.eu")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Mostra cataloghi TopX", null,
             get = { HubSettings.topxEnabled },
             set = { HubSettings.topxEnabled = it }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Mostra cataloghi (Mondo)",
+            "Include le 14 classifiche globali oltre a TopX Italia",
+            get = { HubSettings.topxMondo },
+            set = {
+                HubSettings.topxMondo = it
+                refresh(ui)
+            }
         ), rowParams(c))
         val landscape = HubSettings.topxLandscape
         ui.content.addView(actionRow(c,
@@ -362,13 +463,20 @@ object HubSettingsDialog {
                 }.apply { tag = "topx_none" }, weightParams(c, left = 8))
                 box.addView(bulk, rowParams(c))
                 ordered.forEachIndexed { index, catalog ->
+                    val mondoBlocked = catalog.isMondo && !HubSettings.topxMondo
                     box.addView(orderRow(
                         ui,
                         tagPrefix = "topx_${catalog.key}",
-                        title = "${index + 1}.  ${catalog.label}",
-                        on = { HubSettings.isTopxCatalogEnabled(catalog.key) },
+                        title = "${index + 1}.  ${catalog.label}" + if (mondoBlocked) "  (Mondo OFF)" else "",
+                        on = { HubSettings.isTopxCatalogEnabled(catalog.key) && !mondoBlocked },
                         toggle = {
-                            HubSettings.setTopxCatalogEnabled(catalog.key, !HubSettings.isTopxCatalogEnabled(catalog.key))
+                            if (mondoBlocked) {
+                                HubSettings.topxMondo = true
+                                HubSettings.setTopxCatalogEnabled(catalog.key, true)
+                                refresh(ui, "topx_${catalog.key}_row")
+                            } else {
+                                HubSettings.setTopxCatalogEnabled(catalog.key, !HubSettings.isTopxCatalogEnabled(catalog.key))
+                            }
                         },
                         canUp = index > 0,
                         canDown = index < ordered.lastIndex,
@@ -422,9 +530,14 @@ object HubSettingsDialog {
         val c = ui.context
         heading(ui, "Anime da Kitsu",
             "Kitsu ha una scheda per ogni stagione con la numerazione degli episodi usata da AnimeUnity, AnimeSaturn e AnimeWorld: gli episodi corrispondono sempre.")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe anime Kitsu in home", null,
             get = { HubSettings.kitsuHome },
-            set = { HubSettings.kitsuHome = it }
+            set = {
+                HubSettings.kitsuHome = it
+                paintRamDisclaimer(banner)
+            }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Anime Kitsu nella ricerca", null,
             get = { HubSettings.kitsuSearch },
@@ -450,11 +563,14 @@ object HubSettingsDialog {
         val c = ui.context
         heading(ui, "KissKH",
             "Drama e film asiatici con sottotitoli ITA/ENG e traduzione DeepL opzionale.")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe KissKH in home", null,
             get = { HubSettings.kisskhHome },
             set = {
                 HubSettings.kisskhHome = it
                 KissKHHub.clearCache()
+                paintRamDisclaimer(banner)
             }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Risultati KissKH nella ricerca", null,
@@ -491,9 +607,14 @@ object HubSettingsDialog {
     private fun raiTab(ui: Ui) {
         val c = ui.context
         heading(ui, "RaiPlay", "Film, serie, documentari e dirette Rai dentro PriSynx (solo Italia/Europa).")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe RaiPlay in home", null,
             get = { HubSettings.raiHome },
-            set = { HubSettings.raiHome = it }
+            set = {
+                HubSettings.raiHome = it
+                paintRamDisclaimer(banner)
+            }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Risultati RaiPlay nella ricerca", null,
             get = { HubSettings.raiSearch },
@@ -514,9 +635,14 @@ object HubSettingsDialog {
         val c = ui.context
         heading(ui, "Real Time",
             "Programmi di Real Time, NOVE, DMAX e Food Network dentro PriSynx (solo Italia).")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe Real Time in home", null,
             get = { HubSettings.realtimeHome },
-            set = { HubSettings.realtimeHome = it }
+            set = {
+                HubSettings.realtimeHome = it
+                paintRamDisclaimer(banner)
+            }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Risultati Real Time nella ricerca", null,
             get = { HubSettings.realtimeSearch },
@@ -542,9 +668,14 @@ object HubSettingsDialog {
         val c = ui.context
         heading(ui, "Mediaset & WittyTV",
             "Programmi, fiction, film, clip (es. Le Iene) e dirette TV di Mediaset Infinity e WittyTV (solo Italia o tramite EasyProxy).")
+        val banner = ramDisclaimerBanner(c)
+        ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe Mediaset in home", null,
             get = { HubSettings.mediasetHome },
-            set = { HubSettings.mediasetHome = it }
+            set = {
+                HubSettings.mediasetHome = it
+                paintRamDisclaimer(banner)
+            }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Risultati Mediaset nella ricerca ([MS])", null,
             get = { HubSettings.mediasetSearch },
@@ -584,7 +715,9 @@ object HubSettingsDialog {
             mediasetTokenDialog(ui)
         }, rowParams(c))
 
-        heading(ui, "Righe Mediaset in home", "Scegli quali righe mostrare nella home.")
+        heading(ui, "Righe Mediaset in home",
+            if (HubSettings.mediasetHome) "Scegli quali righe mostrare nella home."
+            else "Disattivate: \"Righe Mediaset in home\" sopra è OFF (le singole spunte restano salvate se lo riattivi).")
         asyncList(ui,
             load = { runBlocking { MediasetHub.rows() }.map { MediasetHub.key(it) to it.name } },
             isOn = { HubSettings.isMediasetRowEnabled(it) },
@@ -1247,6 +1380,34 @@ object HubSettingsDialog {
         setTextColor(SUB)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setPadding(dp(context, 4), dp(context, 2), dp(context, 4), dp(context, 8))
+    }
+
+    private fun ramDisclaimerBanner(context: Context): TextView = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+        paintRamDisclaimer(this)
+    }
+
+    private fun paintRamDisclaimer(view: TextView) {
+        val extras = HubSettings.extraHomeCatalogs()
+        val warn = extras.isNotEmpty()
+        view.text = if (warn) {
+            "⚠ Attenzione dispositivi con poca RAM (Fire TV / Android TV)\n" +
+                "Hai attivato cataloghi extra (${extras.joinToString(", ")}) oltre a TopX Italia e TMDB. " +
+                "Caricare tanti cataloghi insieme all'avvio può causare crash o blocchi su Fire TV e dispositivi con poca RAM."
+        } else {
+            "ℹ Profilo leggero attivo (solo TopX Italia e TMDB). " +
+                "Se aggiungi altri cataloghi oltre a TopX e TMDB, l'app potrebbe crashare all'avvio su dispositivi con poca RAM (Fire TV e altro)."
+        }
+        view.setTextColor(if (warn) 0xFFFDE68A.toInt() else SUB)
+        view.background = GradientDrawable().apply {
+            setColor(if (warn) 0xFF3A1A22.toInt() else 0xFF1B1528.toInt())
+            cornerRadius = dp(view.context, 12).toFloat()
+            setStroke(
+                dp(view.context, if (warn) 2 else 1),
+                if (warn) 0xFFF59E0B.toInt() else 0xFF3B2E58.toInt()
+            )
+        }
     }
 
     private fun statePill(context: Context) = TextView(context).apply {

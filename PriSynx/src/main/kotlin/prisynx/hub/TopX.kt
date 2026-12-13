@@ -8,6 +8,7 @@ import prisynx.providers.core.net
 data class TopxCatalog(val type: String, val id: String, val name: String) {
     val key: String get() = "$type/$id"
     val isTv: Boolean get() = type == "series"
+    val isMondo: Boolean get() = id.startsWith("tx.world.") || name.contains("(Mondo)", ignoreCase = true)
     val label: String get() = "$name · ${if (isTv) "Serie" else "Film"}"
 }
 

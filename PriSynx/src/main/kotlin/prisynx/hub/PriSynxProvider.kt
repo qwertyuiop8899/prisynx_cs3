@@ -33,7 +33,11 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie, TvType.Live)
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val rows = HubSettings.tmdbRows.filter { HubSettings.isTmdbRowEnabled(it) }
+        val rows = if (HubSettings.tmdbHome) {
+            HubSettings.tmdbRows.filter { HubSettings.isTmdbRowEnabled(it) }
+        } else {
+            emptyList()
+        }
         return coroutineScope {
             val tmdbJob = rows.map { spec -> async { fetchRow(spec.row, page) } }
             val topxJob = async { if (page <= 1 && HubSettings.topxEnabled) topxRows() else emptyList() }
@@ -234,7 +238,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         val url = HubSettings.topxUrl
         val landscape = HubSettings.topxLandscape
         val catalogs = HubSettings.orderTopx(TopX.catalogs(url)) { it.key }
-            .filter { HubSettings.isTopxCatalogEnabled(it.key) }
+            .filter { (!it.isMondo || HubSettings.topxMondo) && HubSettings.isTopxCatalogEnabled(it.key) }
         val gate = Semaphore(6)
         return coroutineScope {
             catalogs.map { catalog ->

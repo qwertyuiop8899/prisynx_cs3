@@ -36,6 +36,7 @@ object MediasetHub {
 
     fun visibleRows(rows: List<HomePageList>): List<HomePageList> =
         rows.filter { HubSettings.isMediasetRowEnabled(key(it)) }
+            .map { HomePageList(it.name, it.list.take(HOME_ROW_LIMIT), it.isHorizontalImages) }
 
     fun isNativeUrl(url: String): Boolean = api.ownsUrl(url)
 
@@ -46,4 +47,5 @@ object MediasetHub {
 
     private const val CACHE_MS = 20 * 60_000L
     private const val TIMEOUT_MS = 25_000L
+    private const val HOME_ROW_LIMIT = 40
 }
