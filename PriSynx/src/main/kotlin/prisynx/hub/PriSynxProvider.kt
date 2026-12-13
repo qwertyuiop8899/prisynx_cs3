@@ -177,7 +177,20 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         } catch (e: Exception) {
             emptyList()
         }
-        tmdb + kitsu.await() + rai.await() + realtime.await() + mediaset.await() + kisskh.await()
+        mergeSearchBuckets(
+            mediaset.await() to 5,
+            tmdb to 10,
+            realtime.await() to 4,
+            rai.await() to 5,
+            kitsu.await() to 5,
+            kisskh.await() to 5
+        )
+    }
+
+    private fun mergeSearchBuckets(vararg buckets: Pair<List<SearchResponse>, Int>): List<SearchResponse> {
+        val head = buckets.flatMap { (items, cap) -> items.take(cap) }
+        val tail = buckets.flatMap { (items, cap) -> items.drop(cap) }
+        return head + tail
     }
 
     override suspend fun load(url: String): LoadResponse {
