@@ -1404,7 +1404,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             selectorUrl = selectorUrl,
             bearer = session.bearer,
             formats = "M3U",
-            assetTypes = "HR,browser,geoIT|geoNo:SD,browser,geoIT|geoNo:SS,browser,geoIT|geoNo",
+            assetTypes = CLEAR_HLS_ASSET_TYPES,
             publicUrl = publicUrl,
             headers = mediaHdrs
         )?.first
@@ -1415,7 +1415,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 runCatching { net.get(absUrl(firstVariant, hlsUrl), headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
             } else master
             if (master.contains("#EXTM3U") && !sampleText.contains("#EXT-X-KEY") && !sampleText.contains("SAMPLE-AES", true)) {
-                val q = qualityFromHeight(bestHeight(master)).takeIf { it > 0 } ?: Qualities.P1080.value
+                val q = qualityFromHeight(bestHeight(master)).takeIf { it > 0 }
+                    ?: streamUrlQualityHint(hlsUrl)
                 callback(
                     newExtractorLink(name, "$label · HLS", hlsUrl, ExtractorLinkType.M3U8) {
                         this.headers = mediaHdrs
@@ -1427,29 +1428,57 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        // 2. DASH (clear MPD OR native Widevine CENC MPD OR ClearKey MPD)
+        // 2. DASH (1080p HD Widevine CENC first, then selector fallback; clear DASH upgrades to HD when available)
+        val dashAssetTypes = buildDashAssetTypes(defaultAssetTypes)
         val dashRef = fetchSmilSrc(
             selectorUrl = selectorUrl,
             bearer = session.bearer,
             formats = defaultFormats,
-            assetTypes = defaultAssetTypes,
+            assetTypes = dashAssetTypes,
             publicUrl = publicUrl,
             headers = mediaHdrs,
             preferredGuid = idOrCode
         )
         if (dashRef != null) {
-            val (mpdUrl, pid, aid) = dashRef
-            val mpdText = runCatching { net.get(mpdUrl, headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
-            val hasWidevine = mpdText.contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", true) ||
+            var (mpdUrl, pid, aid) = dashRef
+            var mpdText = runCatching { net.get(mpdUrl, headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
+            var hasWidevine = mpdText.contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", true) ||
                 mpdText.contains("<ContentProtection", true)
-            val hasClearKey = mpdText.contains("e2719d58-a985-b3c9-781a-b030af78d30e", true)
+            var hasClearKey = mpdText.contains("e2719d58-a985-b3c9-781a-b030af78d30e", true)
+
+            // If this is a clear stream under 1080p, check if an unencrypted HD (1080p) MPD exists.
+            if (!hasWidevine && !hasClearKey && mpdText.isNotBlank() && bestMpdHeight(mpdText) < 1080) {
+                val hdClear = fetchSmilSrc(
+                    selectorUrl = selectorUrl,
+                    bearer = session.bearer,
+                    formats = defaultFormats,
+                    assetTypes = CLEAR_HD_DASH_ASSET_TYPES,
+                    publicUrl = publicUrl,
+                    headers = mediaHdrs,
+                    preferredGuid = idOrCode
+                )
+                if (hdClear != null) {
+                    val hdMpd = runCatching { net.get(hdClear.first, headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
+                    if (hdMpd.isNotBlank() && !hdMpd.contains("<ContentProtection", true) && bestMpdHeight(hdMpd) >= 1080) {
+                        mpdUrl = hdClear.first
+                        pid = hdClear.pid
+                        aid = hdClear.aid
+                        mpdText = hdMpd
+                        hasWidevine = false
+                        hasClearKey = false
+                    }
+                }
+            }
+
+            val dashQuality = qualityFromHeight(bestMpdHeight(mpdText)).takeIf { it > 0 }
+                ?: streamUrlQualityHint(mpdUrl)
 
             if (!hasWidevine && !hasClearKey && mpdText.isNotBlank()) {
                 callback(
                     newExtractorLink(name, "$label · DASH", mpdUrl, ExtractorLinkType.DASH) {
                         this.headers = mediaHdrs
                         this.referer = "$origin/"
-                        this.quality = Qualities.P1080.value
+                        this.quality = dashQuality
                     }
                 )
                 emitted++
@@ -1468,7 +1497,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                         this.licenseUrl = licenseUrl
                         this.headers = mediaHdrs
                         this.referer = "$origin/"
-                        this.quality = Qualities.P1080.value
+                        this.quality = dashQuality
                     }
                 )
                 emitted++
@@ -1500,6 +1529,28 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         }
 
         return emitted > 0
+    }
+
+    private fun buildDashAssetTypes(defaultAssetTypes: String): String = buildString {
+        append(HD_WIDEVINE_PREFIX)
+        append(':')
+        append(defaultAssetTypes)
+        if (!defaultAssetTypes.contains("HR,widevine", ignoreCase = true)) {
+            append(":HR,widevine:HR,geoIT|geoNo")
+        }
+    }
+
+    private fun bestMpdHeight(mpdText: String): Int =
+        MPD_HEIGHT_REGEX.findAll(mpdText).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+
+    private fun streamUrlQualityHint(url: String): Int {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("/hd_") || lower.contains("_hd") -> Qualities.P1080.value
+            lower.contains("/hr_") || lower.contains("_hr") -> Qualities.P720.value
+            lower.contains("/sd_") || lower.contains("_sd") -> qualityFromHeight(576).takeIf { it > 0 } ?: Qualities.P480.value
+            else -> Qualities.P1080.value
+        }
     }
 
     internal data class SmilRef(val first: String, val pid: String, val aid: String)
@@ -1581,10 +1632,19 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         private const val LOGIN_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/idm/anonymous/login/v2.0"
         private const val PLAYBACK_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/playback/check/v2.0"
         private const val LICENSE_URL = "https://widevine.entitlement.theplatform.eu/wv/web/ModularDrm/getRawWidevineLicense"
+        private const val HD_WIDEVINE_PREFIX =
+            "HD,widevine:HD,widevine,geoIT|geoNo:HD,browser,widevine,geoIT|geoNo"
+        private const val CLEAR_HLS_ASSET_TYPES =
+            "HD,browser,geoIT|geoNo:HD,geoIT|geoNo:HD:" +
+                "HR,browser,geoIT|geoNo:HR,geoIT|geoNo:" +
+                "SD,browser,geoIT|geoNo:SS,browser,geoIT|geoNo"
+        private const val CLEAR_HD_DASH_ASSET_TYPES =
+            "HD,browser,geoIT|geoNo:HD,geoIT|geoNo:HD"
         private const val DEFAULT_ASSET_TYPES =
             "HR,browser,widevine,geoIT|geoNo:HR,browser,geoIT|geoNo:" +
                 "SD,browser,widevine,geoIT|geoNo:SD,browser,geoIT|geoNo:" +
                 "SS,browser,widevine,geoIT|geoNo:SS,browser,geoIT|geoNo"
+        private val MPD_HEIGHT_REGEX = Regex("""\bheight=["'](\d+)["']""", RegexOption.IGNORE_CASE)
 
         private const val INDEX_TTL_MS = 30 * 60_000L
         private const val ROWS_TTL_MS = 20 * 60_000L
