@@ -692,6 +692,11 @@ object HubSettingsDialog {
             get = { MediasetSettings.showClips },
             set = { MediasetSettings.showClips = it }
         ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Tutte le Clip e Servizi (senza limite)",
+            "OFF = ultime 100 clip (veloce, consigliato) · ON = tutte le clip senza limite",
+            get = { MediasetSettings.unlimitedClips },
+            set = { MediasetSettings.unlimitedClips = it }
+        ), rowParams(c))
         ui.content.addView(toggleRow(c, "Includi programmi WittyTV", null,
             get = { MediasetSettings.showWitty },
             set = {

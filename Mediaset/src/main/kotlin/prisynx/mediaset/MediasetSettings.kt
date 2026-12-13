@@ -46,6 +46,11 @@ object MediasetSettings {
         get() = resolvedPrefs()?.getBoolean("show_clips", true) ?: true
         set(value) { resolvedPrefs()?.edit()?.putBoolean("show_clips", value)?.apply() }
 
+    /** False = ultime 100 clip (veloce e leggero); True = tutte le clip disponibili senza limite. */
+    var unlimitedClips: Boolean
+        get() = resolvedPrefs()?.getBoolean("unlimited_clips", false) ?: false
+        set(value) { resolvedPrefs()?.edit()?.putBoolean("unlimited_clips", value)?.apply() }
+
     var showWitty: Boolean
         get() = resolvedPrefs()?.getBoolean("show_witty", true) ?: true
         set(value) { resolvedPrefs()?.edit()?.putBoolean("show_witty", value)?.apply() }

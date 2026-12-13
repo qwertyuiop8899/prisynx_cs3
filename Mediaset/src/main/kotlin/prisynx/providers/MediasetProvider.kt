@@ -910,6 +910,12 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val baseClipUrl = "$THEPLATFORM_FEED?bySeriesId=$sidParam&byCustomValue=$clipParam" +
             "&fields=$THEPLATFORM_FIELDS"
         val descBase = "$baseClipUrl&sort=:publishInfo_lastPublished%7Cdesc"
+
+        // Default fast/lightweight mode: fetch only the 100 newest clips in a single small request.
+        if (!MediasetSettings.unlimitedClips) {
+            return@coroutineScope fetchFeedBatch("$descBase&range=1-100")
+        }
+
         val (total, firstBatch) = fetchFeedPage("$descBase&count=true&range=1-1000")
         if (firstBatch.isEmpty()) return@coroutineScope emptyList()
 
@@ -1192,7 +1198,9 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 this.description = r.description
             }, fix = false)
         }
-        val sortedClips = clipItems.sortedWith(descOrder).mapIndexed { i, r ->
+        val sortedClips = clipItems.sortedWith(descOrder)
+            .let { if (MediasetSettings.unlimitedClips) it else it.take(100) }
+            .mapIndexed { i, r ->
             newEpisode(r.data, {
                 this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
                 this.season = clipSeasonNumber
@@ -1278,6 +1286,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             if (splitSeasons) {
                 val fulls = items.filter { !it.isClip }.sortedWith(order)
                 val clips = items.filter { it.isClip }.sortedWith(descOrder)
+                    .let { if (MediasetSettings.unlimitedClips) it else it.take(100) }
                 seasonList.add(SeasonData(1, "Puntate Intere"))
                 seasonList.add(SeasonData(2, "Clip e Servizi"))
                 fulls.forEachIndexed { i, r ->

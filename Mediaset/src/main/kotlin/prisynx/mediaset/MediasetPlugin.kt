@@ -48,6 +48,10 @@ class MediasetPlugin : Plugin() {
             text = "Mostra Clip e Servizi nei programmi (es. Le Iene)"
             isChecked = MediasetSettings.showClips
         }
+        val unlimitedClipsCheck = CheckBox(ctx).apply {
+            text = "Tutte le Clip e Servizi senza limite (OFF = ultime 100)"
+            isChecked = MediasetSettings.unlimitedClips
+        }
         val wittyCheck = CheckBox(ctx).apply {
             text = "Includi programmi WittyTV"
             isChecked = MediasetSettings.showWitty
@@ -88,6 +92,7 @@ class MediasetPlugin : Plugin() {
         }
         root.addView(liveCheck)
         root.addView(clipsCheck)
+        root.addView(unlimitedClipsCheck)
         root.addView(wittyCheck)
         root.addView(proxyLabel)
         root.addView(proxyInput)
@@ -102,6 +107,7 @@ class MediasetPlugin : Plugin() {
             .setPositiveButton("Salva") { _, _ ->
                 MediasetSettings.showLive = liveCheck.isChecked
                 MediasetSettings.showClips = clipsCheck.isChecked
+                MediasetSettings.unlimitedClips = unlimitedClipsCheck.isChecked
                 MediasetSettings.showWitty = wittyCheck.isChecked
                 MediasetSettings.easyProxyUrl = proxyInput.text?.toString().orEmpty()
                 MediasetSettings.easyProxyPassword = passInput.text?.toString().orEmpty()
