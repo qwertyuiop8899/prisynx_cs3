@@ -1,7 +1,7 @@
-version = 6
+version = 7
 
 cloudstream {
-    description = "Mediaset Infinity e WittyTV: dirette TV, programmi, fiction, film e clip (Widevine nativo, flussi in chiaro e fallback EasyProxy opzionale)."
+    description = "Mediaset Infinity e WittyTV: dirette TV (clear DASH + Widevine), programmi, fiction, film e clip fino a 1080p con sottotitoli, QR login opzionale per SVOD e fallback EasyProxy."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Live")

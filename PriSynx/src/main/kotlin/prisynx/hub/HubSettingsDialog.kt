@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -14,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -22,11 +24,13 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.runBlocking
+import prisynx.mediaset.MediasetAuth
 import prisynx.mediaset.MediasetSettings
 import prisynx.providers.core.Debrid
 import prisynx.providers.core.DebridSettings
@@ -48,6 +52,9 @@ object HubSettingsDialog {
     private const val SUB = 0xFFAFA2C9.toInt()
     private const val ON = 0xFF8B5CF6.toInt()
     private const val OFF = 0xFF3A3347.toInt()
+
+    @Volatile
+    private var mediasetQrOpen = false
 
     private val tabs = listOf(
         "Provider", "Home", "TopX", "Anime", "KissKH", "RaiPlay", "Real Time", "Mediaset", "Debrid", "Altro"
@@ -562,6 +569,21 @@ object HubSettingsDialog {
             }
         ), rowParams(c))
 
+        heading(ui, "Account Mediaset (opzionale)",
+            "Con un account collegato puoi riprodurre anche eventuali contenuti del tuo profilo (SVOD). I contenuti gratuiti funzionano anche senza login.")
+        ui.content.addView(actionRow(c, "Accedi con QR (consigliato)",
+            "TV: inquadra il QR col telefono. Mobile: apri la pagina e inserisci il codice."
+        ) {
+            mediasetQrDialog(ui)
+        }, rowParams(c))
+        val msToken = MediasetSettings.token
+        ui.content.addView(actionRow(c, "Token account manuale",
+            if (msToken.isBlank()) "Non impostato: usa sessione anonima gratuita"
+            else "Impostato: usa il tuo profilo Mediaset"
+        ) {
+            mediasetTokenDialog(ui)
+        }, rowParams(c))
+
         heading(ui, "Righe Mediaset in home", "Scegli quali righe mostrare nella home.")
         asyncList(ui,
             load = { runBlocking { MediasetHub.rows() }.map { MediasetHub.key(it) to it.name } },
@@ -614,6 +636,200 @@ object HubSettingsDialog {
                 } else {
                     MediasetSettings.easyProxyUrl = input.text.toString()
                 }
+                refresh(ui)
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun mediasetQrDialog(ui: Ui) {
+        if (mediasetQrOpen) return
+        mediasetQrOpen = true
+        val c = ui.context
+        val box = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 16), dp(c, 8), dp(c, 16), 0)
+        }
+        val status = note(c, "Creo il codice di accesso…")
+        val pinView = TextView(c).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+            gravity = Gravity.CENTER
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(ACCENT)
+            setPadding(0, dp(c, 8), 0, dp(c, 8))
+        }
+        val qr = ImageView(c).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(c, 180), dp(c, 180)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        box.addView(status)
+        box.addView(qr)
+        box.addView(pinView)
+        box.addView(note(c,
+            "TV: inquadra il QR col telefono e conferma sul sito. " +
+                "Mobile: tocca “Apri pagina”, fai login e premi Continua/Conferma. " +
+                "Il riquadro si chiude da solo quando la TV è associata."
+        ))
+
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val pinRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val deadlineRef = java.util.concurrent.atomic.AtomicLong(0L)
+
+        fun openPage() {
+            val p = pinRef.get()
+            if (p.isNullOrBlank()) {
+                toast(c, "Codice non ancora pronto")
+                return
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(MediasetAuth.activationUrl(p)))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { c.startActivity(intent) }
+                .onFailure { toast(c, "Impossibile aprire il browser") }
+        }
+
+        var dialogRef: AlertDialog? = null
+
+        fun verifyNow() {
+            val p = pinRef.get()
+            if (p.isNullOrBlank()) return
+            Thread {
+                val update = runBlocking { MediasetAuth.progress(p) }
+                val session = update?.session
+                    ?: update?.gt?.let { runBlocking { MediasetAuth.exchange(it) } }
+                if (session != null) {
+                    MediasetSettings.token = session.beToken
+                    MediasetSettings.sid = session.sid
+                    MediasetHub.clearCache()
+                    ui.main.post {
+                        toast(c, "Account Mediaset collegato")
+                        dialogRef?.dismiss()
+                        refresh(ui)
+                    }
+                } else {
+                    ui.main.post {
+                        status.text = "Non ancora completato: premi Continua/Conferma sulla pagina Mediaset."
+                    }
+                }
+            }.start()
+        }
+
+        val scroll = ScrollView(c).apply {
+            isFillViewport = true
+            addView(box)
+        }
+        val dialog = AlertDialog.Builder(c)
+            .setTitle("Accedi con QR")
+            .setView(scroll)
+            .setPositiveButton("Apri pagina") { _, _ -> openPage() }
+            .setNeutralButton("Ho confermato") { _, _ -> verifyNow() }
+            .setNegativeButton("Annulla", null)
+            .create()
+        dialogRef = dialog
+        dialog.setOnDismissListener {
+            cancelled.set(true)
+            mediasetQrOpen = false
+        }
+        dialog.show()
+
+        Thread {
+            val action = runBlocking { MediasetAuth.createAction() }
+            if (action == null) {
+                ui.main.post {
+                    toast(c, "Codice QR non disponibile, riprova")
+                    dialog.dismiss()
+                }
+                return@Thread
+            }
+            pinRef.set(action.pin)
+            deadlineRef.set(
+                if (action.ttlEpochSeconds > 0) action.ttlEpochSeconds * 1000
+                else System.currentTimeMillis() + 5 * 60_000L
+            )
+            ui.main.post {
+                status.text = "In attesa che confermi l'accesso sul sito…"
+                pinView.text = action.pin
+                if (action.qrBase64.isNotBlank()) {
+                    runCatching {
+                        val bytes = Base64.decode(action.qrBase64, Base64.DEFAULT)
+                        qr.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+                        qr.visibility = View.VISIBLE
+                    }
+                }
+            }
+            val result = runBlocking {
+                MediasetAuth.waitForSession(
+                    pin = action.pin,
+                    ttlEpochSeconds = action.ttlEpochSeconds,
+                    shouldStop = { cancelled.get() }
+                ) { _ ->
+                    val remaining = ((deadlineRef.get() - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                    val message = if (remaining > 0) {
+                        "In attesa… Tempo rimasto: ${remaining / 60}:" +
+                            (remaining % 60).toString().padStart(2, '0')
+                    } else {
+                        "In attesa…"
+                    }
+                    ui.main.post { status.text = message }
+                }
+            }
+            if (cancelled.get()) return@Thread
+            when (result) {
+                is MediasetAuth.WaitResult.Success -> {
+                    MediasetSettings.token = result.session.beToken
+                    MediasetSettings.sid = result.session.sid
+                    MediasetHub.clearCache()
+                    ui.main.post {
+                        toast(c, "Account Mediaset collegato")
+                        dialog.dismiss()
+                        refresh(ui)
+                    }
+                }
+                MediasetAuth.WaitResult.ExchangeFailed -> ui.main.post {
+                    Toast.makeText(c, "Accesso ricevuto ma token non ottenuto, riprova", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                }
+                MediasetAuth.WaitResult.Timeout -> ui.main.post {
+                    toast(c, "Codice scaduto, riprova")
+                    dialog.dismiss()
+                }
+            }
+        }.start()
+    }
+
+    private fun mediasetTokenDialog(ui: Ui) {
+        val c = ui.context
+        val input = EditText(c).apply {
+            setText(MediasetSettings.token)
+            hint = "Incolla qui il beToken"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(false)
+            minLines = 3
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        val box = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 16), dp(c, 8), dp(c, 16), 0)
+        }
+        box.addView(note(c,
+            "Login sul sito Mediaset Infinity da browser, poi DevTools → Network → " +
+                "una richiesta a api-ott-prod-fe.mediaset.net → copia il valore dopo " +
+                "'Bearer ' nell'header Authorization. Il token scade ogni ~24h."
+        ))
+        box.addView(input)
+        AlertDialog.Builder(c)
+            .setTitle("Token account Mediaset")
+            .setView(box)
+            .setPositiveButton("Salva") { _, _ ->
+                MediasetSettings.token = input.text?.toString().orEmpty()
+                MediasetHub.clearCache()
+                refresh(ui)
+            }
+            .setNeutralButton("Rimuovi") { _, _ ->
+                MediasetSettings.clearAccount()
+                MediasetHub.clearCache()
                 refresh(ui)
             }
             .setNegativeButton("Annulla", null)

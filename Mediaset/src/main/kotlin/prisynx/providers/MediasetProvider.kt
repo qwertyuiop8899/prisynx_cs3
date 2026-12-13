@@ -36,6 +36,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
+import prisynx.mediaset.MediasetAuth
 import prisynx.mediaset.MediasetSettings
 import prisynx.providers.core.MediaMeta
 import prisynx.providers.core.MediaRef
@@ -1245,7 +1246,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val htmlText = getHtml(match.url, originFor(match.url)) ?: return false
         if (!ref.isTv) {
             val guid = extractGuid(htmlText) ?: return false
-            return resolveGuid(guid, originFor(match.url), isLive = false, label = match.title, pageUrl = match.url, callback = callback)
+            return resolveGuid(guid, originFor(match.url), isLive = false, label = match.title, pageUrl = match.url, subtitleCallback = subtitleCallback, callback = callback)
         }
         val eps = if (originFor(match.url) == WITTY_ORIGIN) {
             (loadWittyPage(match.url, htmlText) as? com.lagradost.cloudstream3.TvSeriesLoadResponse)?.episodes.orEmpty()
@@ -1310,6 +1311,32 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         }
         val bodyJson = json.writeValueAsString(bodyMap)
 
+        val accountToken = runCatching { MediasetAuth.refreshIfNeeded() }.getOrDefault("")
+        if (accountToken.isNotBlank()) {
+            val acctHdrs = mapOf("Authorization" to "Bearer $accountToken")
+            val acctPb = runCatching {
+                json.readTree(
+                    net.post(
+                        PLAYBACK_URL,
+                        headers = acctHdrs + mapOf(
+                            "User-Agent" to UA_PC,
+                            "Content-Type" to "application/json",
+                            "Origin" to origin,
+                            "Referer" to "$origin/"
+                        ),
+                        requestBody = bodyJson.toRequestBody("application/json".toMediaTypeOrNull()),
+                        timeout = 20
+                    ).text
+                )
+            }.getOrNull()
+            val acctSel = acctPb?.path("response")?.path("mediaSelector")
+            if (acctPb != null && (!acctPb.has("error") || acctPb.path("error").isNull) &&
+                acctSel?.path("url")?.asText("")?.isNotBlank() == true
+            ) {
+                return AuthSession(accountToken, acctHdrs) to acctSel
+            }
+        }
+
         var session = loginAnonymous(origin, webClient = isLive)
         var pb = json.readTree(
             net.post(
@@ -1357,25 +1384,26 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val cleanData = if (msIdx >= 0) raw.substring(msIdx) else raw
         if (cleanData.startsWith("mediaset:live:")) {
             val code = cleanData.removePrefix("mediaset:live:").trim().uppercase()
-            return resolveGuid(code, MEDIASET_ORIGIN, isLive = true, label = code, pageUrl = "", callback = callback)
+            if (resolveLiveClear(code, subtitleCallback, callback)) return true
+            return resolveGuid(code, MEDIASET_ORIGIN, isLive = true, label = code, pageUrl = "", subtitleCallback = subtitleCallback, callback = callback)
         }
         if (cleanData.startsWith("mediaset:vod:")) {
             val payload = cleanData.removePrefix("mediaset:vod:")
             val guid = payload.substringBefore('|').trim().uppercase()
             val origin = payload.substringAfter('|', MEDIASET_ORIGIN).ifBlank { MEDIASET_ORIGIN }
-            return resolveGuid(guid, origin, isLive = false, label = "Mediaset", pageUrl = "", callback = callback)
+            return resolveGuid(guid, origin, isLive = false, label = "Mediaset", pageUrl = "", subtitleCallback = subtitleCallback, callback = callback)
         }
         if (cleanData.startsWith("mediaset:witty:")) {
             val pageUrl = cleanData.removePrefix("mediaset:witty:").trim()
             val htmlText = getHtml(pageUrl, WITTY_ORIGIN) ?: return false
             val guid = extractGuid(htmlText) ?: return false
-            return resolveGuid(guid, WITTY_ORIGIN, isLive = false, label = "WittyTV", pageUrl = pageUrl, callback = callback)
+            return resolveGuid(guid, WITTY_ORIGIN, isLive = false, label = "WittyTV", pageUrl = pageUrl, subtitleCallback = subtitleCallback, callback = callback)
         }
         if (ownsUrl(cleanData)) {
             val origin = originFor(cleanData)
             val htmlText = getHtml(cleanData, origin) ?: return false
             val guid = extractGuid(htmlText) ?: return false
-            return resolveGuid(guid, origin, isLive = false, label = "Mediaset", pageUrl = cleanData, callback = callback)
+            return resolveGuid(guid, origin, isLive = false, label = "Mediaset", pageUrl = cleanData, subtitleCallback = subtitleCallback, callback = callback)
         }
         return super.loadLinks(data, isCasting, subtitleCallback, callback)
     }
@@ -1386,6 +1414,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         isLive: Boolean,
         label: String,
         pageUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val (session, selector) = playbackCheck(idOrCode, isLive, origin)
@@ -1400,14 +1429,15 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         var emitted = 0
 
         // 1. Clear HLS (clips/services without DRM; skip FairPlay SAMPLE-AES)
-        val hlsUrl = fetchSmilSrc(
+        val hlsRef = fetchSmilSrc(
             selectorUrl = selectorUrl,
             bearer = session.bearer,
             formats = "M3U",
             assetTypes = CLEAR_HLS_ASSET_TYPES,
             publicUrl = publicUrl,
             headers = mediaHdrs
-        )?.first
+        )
+        val hlsUrl = hlsRef?.first
         if (!hlsUrl.isNullOrBlank() && !hlsUrl.contains("sampleaes", true) && !hlsUrl.contains("fairplay", true)) {
             val master = runCatching { net.get(hlsUrl, headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
             val firstVariant = master.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
@@ -1415,6 +1445,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 runCatching { net.get(absUrl(firstVariant, hlsUrl), headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
             } else master
             if (master.contains("#EXTM3U") && !sampleText.contains("#EXT-X-KEY") && !sampleText.contains("SAMPLE-AES", true)) {
+                addSubtitles(hlsRef.smil, subtitleCallback)
                 val q = qualityFromHeight(bestHeight(master)).takeIf { it > 0 }
                     ?: streamUrlQualityHint(hlsUrl)
                 callback(
@@ -1428,7 +1459,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        // 2. DASH (authorized selector Widevine CENC 720p; clear DASH upgrades to 1080p HD when available)
+        // 2. DASH (authorized HR/SD selector license + CDN hd_ upgrade for 1080p Widevine; clear DASH upgrades to 1080p HD)
         val dashRef = fetchSmilSrc(
             selectorUrl = selectorUrl,
             bearer = session.bearer,
@@ -1439,6 +1470,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             preferredGuid = idOrCode
         )
         if (dashRef != null) {
+            addSubtitles(dashRef.smil, subtitleCallback)
             var (mpdUrl, pid, aid) = dashRef
             var mpdText = runCatching { net.get(mpdUrl, headers = mediaHdrs, timeout = 15).text }.getOrNull().orEmpty()
             var hasWidevine = mpdText.contains("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed", true) ||
@@ -1485,10 +1517,34 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 val licenseUrl = "$LICENSE_URL?releasePid=${enc(pid)}" +
                     "&account=${enc("http://access.auth.theplatform.com/data/Account/$aid")}" +
                     "&schema=1.0&token=${enc(session.bearer)}"
+                // Upgrade (sd|hr)_wv_mpl.mpd -> hd_wv_mpl.mpd on the CDN while keeping the
+                // authorized HR/SD releasePid: both manifests share the exact same CENC KID.
+                val (hdMpdUrl, hdMpdText) = bestDash(mpdUrl, mediaHdrs)
+                val canUpgradeHd = hdMpdUrl != mpdUrl && !hdMpdText.isNullOrBlank() &&
+                    kidsCompatible(mpdText, hdMpdText)
+                if (canUpgradeHd) {
+                    val hdQuality = qualityFromHeight(bestMpdHeight(hdMpdText!!)).takeIf { it > 0 }
+                        ?: streamUrlQualityHint(hdMpdUrl)
+                    callback(
+                        newDrmExtractorLink(
+                            source = name,
+                            name = "$label · DASH Widevine",
+                            url = hdMpdUrl,
+                            type = ExtractorLinkType.DASH,
+                            uuid = WIDEVINE_DRM_UUID
+                        ) {
+                            this.licenseUrl = licenseUrl
+                            this.headers = mediaHdrs
+                            this.referer = "$origin/"
+                            this.quality = hdQuality
+                        }
+                    )
+                    emitted++
+                }
                 callback(
                     newDrmExtractorLink(
                         source = name,
-                        name = "$label · DASH Widevine",
+                        name = if (canUpgradeHd) "$label · DASH Widevine (${dashQuality}p)" else "$label · DASH Widevine",
                         url = mpdUrl,
                         type = ExtractorLinkType.DASH,
                         uuid = WIDEVINE_DRM_UUID
@@ -1530,6 +1586,122 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         return emitted > 0
     }
 
+    private suspend fun bestDash(url: String, headers: Map<String, String>): Pair<String, String?> {
+        val match = DASH_RES_REGEX.find(url) ?: return url to null
+        val prefix = match.groupValues[1]
+        val current = match.groupValues[2].lowercase()
+        val suffix = match.groupValues[3]
+        for (res in listOf("hd", "hr", "sd")) {
+            if (res == current) break
+            val candidate = "$prefix$res$suffix"
+            val resp = runCatching { net.get(candidate, headers = headers, timeout = 15) }.getOrNull() ?: continue
+            if (resp.code in 200..299 && resp.text.contains("<MPD", true) && !resp.text.contains("GEOLOCK", true)) {
+                return candidate to resp.text
+            }
+        }
+        return url to null
+    }
+
+    private fun extractMpdKids(mpdText: String): Set<String> =
+        MPD_KID_REGEX.findAll(mpdText).map { it.groupValues[1].replace("-", "").lowercase() }.toSet()
+
+    private fun kidsCompatible(rawMpd: String, hdMpd: String): Boolean {
+        val rawKids = extractMpdKids(rawMpd)
+        val hdKids = extractMpdKids(hdMpd)
+        if (rawKids.isEmpty() || hdKids.isEmpty()) return true
+        return hdKids.any { it in rawKids }
+    }
+
+    private fun addSubtitles(smil: String, callback: (SubtitleFile) -> Unit) {
+        if (smil.isBlank()) return
+        val seen = mutableSetOf<String>()
+        for (tag in SMIL_TEXTSTREAM_REGEX.findAll(smil)) {
+            val attrs = tag.groupValues[1]
+            val subUrl = Regex("""src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+            if (subUrl.isBlank() || !subUrl.endsWith(".srt", true) || !seen.add(subUrl)) continue
+            val lang = Regex("""(?:xml:)?lang=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() } ?: "it"
+            callback(SubtitleFile(lang, subUrl))
+        }
+    }
+
+    private suspend fun resolveLiveClear(
+        code: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val hdrs = webHeaders(MEDIASET_ORIGIN)
+        val root = runCatching {
+            json.readTree(net.get("$ALIVE_NOWNEXT_URL?channelId=${enc(code)}", headers = hdrs, timeout = 20).text)
+        }.getOrNull() ?: return false
+        val stations = root.path("response").path("stations")
+        val station = if (stations.isObject) stations.fields().asSequence().map { it.value }.firstOrNull() else null
+        station ?: return false
+
+        var clearMpd = ""
+        var clearHd = ""
+        val tuning = station.path("tuningInstruction").path("urn:theplatform:tv:location:any")
+        if (tuning.isArray) {
+            for (entry in tuning) {
+                if (entry.path("protectionScheme").asText("").isNotBlank()) continue
+                val link = entry.path("publicUrls").firstOrNull()?.asText("").orEmpty()
+                if (link.isBlank()) continue
+                val smil = runCatching { net.get("$link?formats=MPEG-DASH&format=SMIL", headers = hdrs, timeout = 20).text }
+                    .getOrNull().orEmpty()
+                addSubtitles(smil, subtitleCallback)
+                val candidate = SMIL_MPD_REGEX.findAll(smil).map { it.groupValues[1] }
+                    .firstOrNull { !it.contains("GEOLOCK", true) } ?: continue
+                if (!candidate.contains("clr", true)) continue
+                if (candidate.contains("manifest_hd", true)) {
+                    clearHd = candidate
+                    break
+                }
+                if (clearMpd.isBlank()) clearMpd = candidate
+            }
+        }
+        clearMpd = clearHd.ifBlank { clearMpd }
+
+        if (clearMpd.isBlank()) {
+            val mediaPid = station.path("mediaPid").path("urn:theplatform:tv:location:any").asText("").trim()
+            if (mediaPid.isNotBlank()) {
+                val link = "https://link.api.eu.theplatform.com/s/PR1GhC/$mediaPid"
+                val smil = runCatching { net.get("$link?formats=MPEG-DASH&format=SMIL", headers = hdrs, timeout = 20).text }
+                    .getOrNull().orEmpty()
+                addSubtitles(smil, subtitleCallback)
+                clearMpd = SMIL_MPD_REGEX.findAll(smil).map { it.groupValues[1] }
+                    .firstOrNull { !it.contains("GEOLOCK", true) && !it.contains("wv_", true) }.orEmpty()
+            }
+        }
+        if (clearMpd.isBlank()) return false
+
+        val manifest = runCatching { net.get(clearMpd, headers = hdrs, timeout = 20) }.getOrNull() ?: return false
+        if (manifest.code !in 200..299 || !manifest.text.contains("<MPD", true)) return false
+        val cookie = manifest.headers["hdntl"]?.trim()?.takeIf { it.isNotBlank() }
+            ?: manifest.headers.values("Set-Cookie").firstNotNullOfOrNull { header ->
+                Regex("""(?:^|;\s*)hdntl=([^;]+)""").find(header)
+                    ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+            }
+            ?: manifest.cookies["hdntl"]?.trim()?.takeIf { it.length > 20 }
+            ?: return false
+
+        val chTitle = liveChannels.firstOrNull { it.code == code }?.title ?: code
+        val q = when {
+            clearMpd.contains("manifest_hd", true) -> Qualities.P1080.value
+            clearMpd.contains("manifest_hr", true) -> Qualities.P720.value
+            clearMpd.contains("manifest_sd", true) -> qualityFromHeight(576).takeIf { it > 0 } ?: Qualities.P480.value
+            else -> qualityFromHeight(bestMpdHeight(manifest.text)).takeIf { it > 0 } ?: Qualities.P1080.value
+        }
+        callback(
+            newExtractorLink(name, "$chTitle · Diretta", clearMpd, ExtractorLinkType.DASH) {
+                this.referer = "$MEDIASET_ORIGIN/"
+                this.headers = hdrs + mapOf("Cookie" to "hdntl=$cookie")
+                this.quality = q
+            }
+        )
+        return true
+    }
+
     private fun bestMpdHeight(mpdText: String): Int =
         MPD_HEIGHT_REGEX.findAll(mpdText).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
 
@@ -1543,7 +1715,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         }
     }
 
-    internal data class SmilRef(val first: String, val pid: String, val aid: String)
+    internal data class SmilRef(val first: String, val pid: String, val aid: String, val smil: String = "")
 
     private suspend fun fetchSmilSrc(
         selectorUrl: String,
@@ -1567,7 +1739,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         }.joinToString("&")
         val sep = if (selectorUrl.contains('?')) "&" else "?"
         val smil = runCatching { net.get(selectorUrl + sep + qs, headers = headers, timeout = 20).text }.getOrNull() ?: return null
-        return parseSmilDocument(smil, preferredGuid)
+        return parseSmilDocument(smil, preferredGuid)?.copy(smil = smil)
     }
 
     internal fun parseSmilDocument(smil: String, preferredGuid: String = ""): SmilRef? {
@@ -1621,6 +1793,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 "mediasetprogram\$tvLinearSeasonTitle"
         private const val LOGIN_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/idm/anonymous/login/v2.0"
         private const val PLAYBACK_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/playback/check/v2.0"
+        private const val ALIVE_NOWNEXT_URL = "https://api-ott-prod-fe.mediaset.net/PROD/play/alive/nownext/v1.0"
         private const val LICENSE_URL = "https://widevine.entitlement.theplatform.eu/wv/web/ModularDrm/getRawWidevineLicense"
         private const val CLEAR_HLS_ASSET_TYPES =
             "HD,browser,geoIT|geoNo:HD,geoIT|geoNo:HD:" +
@@ -1633,6 +1806,10 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 "SD,browser,widevine,geoIT|geoNo:SD,browser,geoIT|geoNo:" +
                 "SS,browser,widevine,geoIT|geoNo:SS,browser,geoIT|geoNo"
         private val MPD_HEIGHT_REGEX = Regex("""\bheight=["'](\d+)["']""", RegexOption.IGNORE_CASE)
+        private val MPD_KID_REGEX = Regex("""cenc:default_KID=["']([0-9A-Fa-f-]+)["']""", RegexOption.IGNORE_CASE)
+        private val DASH_RES_REGEX = Regex("""^(https?://.*/)(hd|hr|sd)(_(?:wv|no)_mpl\.mpd.*)$""", RegexOption.IGNORE_CASE)
+        private val SMIL_TEXTSTREAM_REGEX = Regex("""<textstream\s+([^>]+?)/?>""", RegexOption.IGNORE_CASE)
+        private val SMIL_MPD_REGEX = Regex("""<(?:video|ref)\s+[^>]*src=["']([^"']+\.mpd[^"']*)["']""", RegexOption.IGNORE_CASE)
 
         private const val INDEX_TTL_MS = 30 * 60_000L
         private const val ROWS_TTL_MS = 20 * 60_000L
