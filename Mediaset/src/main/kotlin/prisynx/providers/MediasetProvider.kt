@@ -578,7 +578,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
 
         if (seMatch != null) {
             val seId = seMatch.groupValues[1]
-            val feedRes = runCatching { fetchFeedSeries(seId, origin) }.getOrNull()
+            val newestFirst = !isScriptedSeries(url)
+            val feedRes = runCatching { fetchFeedSeries(seId, origin, newestFirst) }.getOrNull()
             if (feedRes != null && feedRes.first.isNotEmpty()) {
                 return newTvSeriesLoadResponse(title, url, TvType.TvSeries, feedRes.first) {
                     this.posterUrl = poster
@@ -589,37 +590,53 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
         }
 
-        val currentFull = extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false)
-        val currentClips = if (MediasetSettings.showClips) {
-            extractMediasetEpisodes(htmlText, seasonNumber = 0, includeClips = true).filter { it.season == 0 }
+        val newestFirst = !isScriptedSeries(url)
+        val rawFull = extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false, newestFirst = newestFirst)
+        val subTabs = if (seMatch != null) {
+            extractSeasonTabUrls(htmlText, seMatch.groupValues[1], url).take(4)
         } else emptyList()
-
-        // Fetch up to 4 previous seasons (sub-tabs matching ,ST... without ,sb...) in parallel
-        val seasonNamesList = mutableListOf<SeasonData>()
-        if (currentFull.isNotEmpty()) seasonNamesList.add(SeasonData(1, "Stagione Attuale"))
-        val extraSeasonEpisodes = if (seMatch != null) {
-            val seId = seMatch.groupValues[1]
-            val subTabs = extractSeasonTabUrls(htmlText, seId, url).take(4)
+        val extraSeasonEpisodes = if (subTabs.isNotEmpty()) {
             coroutineScope {
                 subTabs.mapIndexed { idx, (subUrl, label) ->
                     val sNum = idx + 2
                     async {
                         val subHtml = withTimeoutOrNull(8_000L) { getHtml(subUrl, MEDIASET_ORIGIN) } ?: return@async null
-                        val eps = extractMediasetEpisodes(subHtml, seasonNumber = sNum, includeClips = false)
+                        val eps = extractMediasetEpisodes(subHtml, seasonNumber = sNum, includeClips = false, newestFirst = newestFirst)
                         if (eps.isEmpty()) null else Triple(sNum, label, eps)
                     }
                 }.awaitAll().filterNotNull()
             }
         } else emptyList()
 
+        // Use a positive season number for clips: CloudStream maps season == 0 to R.string.no_season
+        // ("Nessuna stagione") and ignores SeasonData(0, "Clip e Servizi").
+        val clipSeasonNum = (extraSeasonEpisodes.maxOfOrNull { it.first } ?: 1) + 1
+        val currentClips = if (MediasetSettings.showClips) {
+            extractMediasetEpisodes(
+                htmlText,
+                seasonNumber = clipSeasonNum,
+                includeClips = true,
+                newestFirst = true,
+                clipSeasonNumber = clipSeasonNum
+            ).filter { it.season == clipSeasonNum }
+        } else emptyList()
+
+        val seasonNamesList = mutableListOf<SeasonData>()
         val allEpisodes = mutableListOf<Episode>()
-        allEpisodes.addAll(currentFull)
+        if (rawFull.isNotEmpty()) {
+            seasonNamesList.add(SeasonData(1, "Stagione Attuale"))
+            allEpisodes.addAll(rawFull)
+        }
+        if (newestFirst && currentClips.isNotEmpty()) {
+            seasonNamesList.add(SeasonData(clipSeasonNum, "Clip e Servizi"))
+            allEpisodes.addAll(currentClips)
+        }
         for ((sNum, sLabel, eps) in extraSeasonEpisodes) {
             seasonNamesList.add(SeasonData(sNum, sLabel))
             allEpisodes.addAll(eps)
         }
-        if (currentClips.isNotEmpty()) {
-            seasonNamesList.add(SeasonData(0, "Clip e Servizi"))
+        if (!newestFirst && currentClips.isNotEmpty()) {
+            seasonNamesList.add(SeasonData(clipSeasonNum, "Clip e Servizi"))
             allEpisodes.addAll(currentClips)
         }
 
@@ -823,16 +840,25 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val origIdx: Int
     )
 
+    private fun isScriptedSeries(url: String): Boolean =
+        url.contains("/fiction/", ignoreCase = true) ||
+            url.contains("/serie-tv/", ignoreCase = true) ||
+            url.contains("/microdrama/", ignoreCase = true) ||
+            url.contains("/kids/", ignoreCase = true)
+
     private fun parseFeedEntry(node: JsonNode, origIdx: Int, fallbackSeason: Int = 1): FeedItem? {
         val guid = node.path("guid").asText("").trim().uppercase()
         if (guid.isBlank()) return null
         val epType = node.path("mediasetprogram\$editorialType").asText("")
-        val isClip = epType.contains("clip", true) ||
-            epType.contains("promo", true) ||
-            epType.contains("trailer", true) ||
-            epType.contains("anticipazion", true) ||
-            epType.contains("extra", true) ||
-            CLIP_GUID_SUFFIX.containsMatchIn(guid)
+        val isFullType = epType.equals("Full Episode", ignoreCase = true)
+        val isPromo = epType.contains("promo", true) || epType.contains("trailer", true)
+        val isClip = !isFullType && !isPromo && (
+            epType.contains("clip", true) ||
+                epType.contains("anticipazion", true) ||
+                epType.contains("extra", true) ||
+                CLIP_GUID_SUFFIX.containsMatchIn(guid)
+            )
+        if (isPromo) return null
         val rawSeason = node.path("tvSeasonNumber").asInt(0)
         val seasonNum = if (rawSeason > 0) rawSeason else fallbackSeason
         val seasonTitle = Parser.unescapeEntities(
@@ -867,15 +893,64 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         )
     }
 
-    private suspend fun fetchFeedBatch(url: String): List<JsonNode> = withTimeoutOrNull(12_000L) {
+    private suspend fun fetchFeedPage(url: String): Pair<Int, List<JsonNode>> = withTimeoutOrNull(22_000L) {
         runCatching {
-            val txt = net.get(url, headers = mapOf("User-Agent" to UA_PC, "Accept" to "application/json"), timeout = 12).textLarge
-            val entries = json.readTree(txt).path("entries")
-            if (entries.isArray) entries.toList() else emptyList()
-        }.getOrDefault(emptyList())
-    }.orEmpty()
+            val txt = net.get(url, headers = mapOf("User-Agent" to UA_PC, "Accept" to "application/json"), timeout = 20).textLarge
+            val root = json.readTree(txt)
+            val total = root.path("totalResults").asInt(0)
+            val entries = root.path("entries")
+            total to (if (entries.isArray) entries.toList() else emptyList())
+        }.getOrDefault(0 to emptyList())
+    } ?: (0 to emptyList())
 
-    private suspend fun fetchFeedSeries(seId: String, origin: String): Pair<List<Episode>, List<SeasonData>> = coroutineScope {
+    private suspend fun fetchFeedBatch(url: String): List<JsonNode> = fetchFeedPage(url).second
+
+    private suspend fun fetchAllClipNodes(sidParam: String): List<JsonNode> = coroutineScope {
+        val clipParam = enc("{editorialType}{Clip}")
+        val baseClipUrl = "$THEPLATFORM_FEED?bySeriesId=$sidParam&byCustomValue=$clipParam" +
+            "&fields=$THEPLATFORM_FIELDS"
+        val descBase = "$baseClipUrl&sort=:publishInfo_lastPublished%7Cdesc"
+        val (total, firstBatch) = fetchFeedPage("$descBase&count=true&range=1-1000")
+        if (firstBatch.isEmpty()) return@coroutineScope emptyList()
+
+        val all = mutableListOf<JsonNode>()
+        all.addAll(firstBatch)
+
+        // ThePlatform hard-caps search offsets at 10,000 items (returns HTTP 400 above 10000).
+        // Fetch up to 10,000 newest descending, and if total > 10,000 also fetch the oldest tail ascending.
+        val descCap = minOf(total, 10_000)
+        if (descCap > firstBatch.size) {
+            val gate = Semaphore(4)
+            val ranges = (1001..descCap step 1000).map { start ->
+                start to minOf(start + 999, descCap)
+            }.toMutableList()
+            val jobs = ranges.map { (start, end) ->
+                async { gate.withPermit { fetchFeedBatch("$descBase&range=$start-$end") } }
+            }.toMutableList()
+            if (total > 10_000) {
+                val ascRemaining = minOf(total - 10_000, 10_000)
+                val ascBase = "$baseClipUrl&sort=:publishInfo_lastPublished%7Casc"
+                for (start in 1..ascRemaining step 1000) {
+                    val end = minOf(start + 999, ascRemaining)
+                    jobs.add(async { gate.withPermit { fetchFeedBatch("$ascBase&range=$start-$end") } })
+                }
+            }
+            for (batch in jobs.awaitAll()) all.addAll(batch)
+        } else if (total == 0 && firstBatch.size >= 1000) {
+            // Fallback pagination when totalResults was omitted by the feed (up to 10,000)
+            var start = 1001
+            while (start <= 9001) {
+                val batch = fetchFeedBatch("$descBase&range=$start-${start + 999}")
+                if (batch.isEmpty()) break
+                all.addAll(batch)
+                if (batch.size < 1000) break
+                start += 1000
+            }
+        }
+        all
+    }
+
+    private suspend fun fetchFeedSeries(seId: String, origin: String, newestFirst: Boolean = true): Pair<List<Episode>, List<SeasonData>> = coroutineScope {
         val seriesUri = "http://data.entertainment.tv.theplatform.eu/entertainment/data/Program/guid/2702976343/$seId"
         val sidParam = enc(seriesUri)
         val edFullParam = enc("{editorialType}{Full Episode}")
@@ -883,11 +958,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             "&fields=$THEPLATFORM_FIELDS&sort=:publishInfo_lastPublished%7Casc,tvSeasonEpisodeNumber%7Casc"
 
         val clipJob = if (MediasetSettings.showClips) {
-            async {
-                val clipUrl = "$THEPLATFORM_FEED?bySeriesId=$sidParam&fields=$THEPLATFORM_FIELDS" +
-                    "&sort=:publishInfo_lastPublished%7Cdesc&range=1-150"
-                fetchFeedBatch(clipUrl)
-            }
+            async { fetchAllClipNodes(sidParam) }
         } else null
 
         // Page 1 first; paginate further only when full (>= 500 items), up to 10 pages (5,000 eps)
@@ -907,11 +978,11 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val parsedClips = mutableListOf<FeedItem>()
         val seenGuids = mutableSetOf<String>()
 
-        if (fullNodes.isEmpty() && clipNodes.isNotEmpty()) {
-            // Re-run unfiltered ascending when no item is tagged "Full Episode"
+        if (fullNodes.isEmpty() && clipNodes.isEmpty()) {
+            // Unfiltered fallback when neither Full Episode nor Clip is populated
             val allNodes = fetchFeedBatch(
                 "$THEPLATFORM_FEED?bySeriesId=$sidParam&fields=$THEPLATFORM_FIELDS" +
-                    "&sort=:publishInfo_lastPublished%7Casc,tvSeasonEpisodeNumber%7Casc&range=1-500"
+                    "&sort=:publishInfo_lastPublished%7Cdesc&range=1-1000"
             )
             allNodes.forEachIndexed { i, n ->
                 val item = parseFeedEntry(n, i) ?: return@forEachIndexed
@@ -919,7 +990,6 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 if (item.isClip) parsedClips.add(item) else parsedFull.add(item)
             }
             if (parsedFull.isEmpty() && parsedClips.isNotEmpty()) {
-                // Only clips/extras exist for this show: keep them in Season 1 so it stays playable
                 parsedClips.forEach { parsedFull.add(it.copy(isClip = false)) }
                 parsedClips.clear()
             }
@@ -930,28 +1000,55 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             }
             clipNodes.forEachIndexed { i, n ->
                 val item = parseFeedEntry(n, i) ?: return@forEachIndexed
-                if (seenGuids.add(item.guid) && item.isClip) parsedClips.add(item)
+                if (seenGuids.add(item.guid)) parsedClips.add(item.copy(isClip = true))
             }
         }
 
         val episodesOut = mutableListOf<Episode>()
         val seasonsOut = mutableListOf<SeasonData>()
-        val releaseOrder = compareBy<FeedItem> { if (it.publishMs > 0L) 0 else 1 }
+        val ascOrder = compareBy<FeedItem> { if (it.publishMs > 0L) 0 else 1 }
             .thenBy { it.publishMs }
             .thenBy { it.epNum }
             .thenBy { it.origIdx }
+        val descOrder = compareBy<FeedItem> { if (it.publishMs > 0L) 0 else 1 }
+            .thenByDescending { it.publishMs }
+            .thenByDescending { if (it.epNum == Int.MAX_VALUE) 0 else it.epNum }
+            .thenBy { it.origIdx }
 
-        val grouped = parsedFull.groupBy { it.seasonNum }
-            .toSortedMap()
-        for ((sNum, items) in grouped) {
-            val sorted = items.sortedWith(releaseOrder)
-            val years = sorted.mapNotNull { extractYearRome(it.publishMs).takeIf { y -> y > 0 } }
+        val grouped = parsedFull.groupBy { it.seasonNum }.toSortedMap()
+        val orderedSeasonNums = if (newestFirst) grouped.keys.reversed() else grouped.keys.toList()
+        // Positive non-zero season id so CloudStream renders the custom "Clip e Servizi" name
+        // instead of replacing season 0 with R.string.no_season ("Nessuna stagione").
+        val clipSeasonNum = (grouped.keys.maxOrNull() ?: 0) + 1
+        var clipsEmitted = false
+
+        fun emitClips() {
+            if (clipsEmitted || !MediasetSettings.showClips || parsedClips.isEmpty()) return
+            clipsEmitted = true
+            seasonsOut.add(SeasonData(clipSeasonNum, "Clip e Servizi"))
+            parsedClips.sortedWith(descOrder).forEachIndexed { idx, ep ->
+                episodesOut.add(
+                    newEpisode("mediaset:vod:${ep.guid}|$origin", {
+                        this.name = formatEpisodeLabel(ep.dateStr, ep.durStr, ep.title)
+                        this.season = clipSeasonNum
+                        this.episode = idx + 1
+                        this.date = ep.publishMs.takeIf { it > 0L }
+                        this.description = ep.description
+                    }, fix = false)
+                )
+            }
+        }
+
+        for ((seasonIdx, sNum) in orderedSeasonNums.withIndex()) {
+            val items = grouped[sNum].orEmpty()
+            val chrono = items.sortedWith(ascOrder)
+            val years = chrono.mapNotNull { extractYearRome(it.publishMs).takeIf { y -> y > 0 } }
             val yLabel = when {
                 years.isEmpty() -> ""
                 years.first() == years.last() -> "${years.first()}"
                 else -> "${years.first()}/${years.last()}"
             }
-            val rawName = sorted.firstOrNull { it.seasonTitle.isNotBlank() }?.seasonTitle.orEmpty()
+            val rawName = chrono.firstOrNull { it.seasonTitle.isNotBlank() }?.seasonTitle.orEmpty()
             val extraTag = when {
                 rawName.contains("aut", ignoreCase = true) -> "Autunno"
                 rawName.contains("estate", ignoreCase = true) -> "Estate"
@@ -963,31 +1060,25 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
                 if (info.isNotBlank()) append(" (").append(info).append(')')
             }
             seasonsOut.add(SeasonData(sNum, sLabel))
+            val sorted = if (newestFirst) items.sortedWith(descOrder) else chrono
             sorted.forEachIndexed { idx, ep ->
                 episodesOut.add(
                     newEpisode("mediaset:vod:${ep.guid}|$origin", {
                         this.name = formatEpisodeLabel(ep.dateStr, ep.durStr, ep.title)
                         this.season = sNum
                         this.episode = idx + 1
+                        this.date = ep.publishMs.takeIf { it > 0L }
                         this.description = ep.description
                     }, fix = false)
                 )
+            }
+            // Place "Clip e Servizi" right after the latest season for non-series programs
+            if (newestFirst && seasonIdx == 0) {
+                emitClips()
             }
         }
 
-        if (MediasetSettings.showClips && parsedClips.isNotEmpty()) {
-            seasonsOut.add(SeasonData(0, "Clip e Servizi"))
-            parsedClips.sortedWith(releaseOrder).forEachIndexed { idx, ep ->
-                episodesOut.add(
-                    newEpisode("mediaset:vod:${ep.guid}|$origin", {
-                        this.name = formatEpisodeLabel(ep.dateStr, ep.durStr, ep.title)
-                        this.season = 0
-                        this.episode = idx + 1
-                        this.description = ep.description
-                    }, fix = false)
-                )
-            }
-        }
+        emitClips()
         episodesOut to seasonsOut
     }
 
@@ -1005,7 +1096,9 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
     internal fun extractMediasetEpisodes(
         htmlText: String,
         seasonNumber: Int = 1,
-        includeClips: Boolean = MediasetSettings.showClips
+        includeClips: Boolean = MediasetSettings.showClips,
+        newestFirst: Boolean = false,
+        clipSeasonNumber: Int = 2
     ): List<Episode> {
         val next = extractNextPayload(htmlText)
         val fullItems = mutableListOf<RawEp>()
@@ -1023,10 +1116,12 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val post = next.substring(m.range.last + 1, minOf(nextStart, m.range.last + 2400))
 
             val epType = readFirstJsonString(post, "editorialType")
-            val isClip = epType.contains("clip", true) || epType.contains("promo", true) ||
-                epType.contains("trailer", true) || CLIP_GUID_SUFFIX.containsMatchIn(guid)
+            val isPromo = epType.contains("promo", true) || epType.contains("trailer", true)
+            if (isPromo) continue
+            val isClip = epType.contains("clip", true) || epType.contains("anticipazion", true) ||
+                epType.contains("extra", true) || CLIP_GUID_SUFFIX.containsMatchIn(guid)
             if (isClip && !includeClips) continue
-            if (!isClip && seasonNumber == 0) continue
+            if (!isClip && seasonNumber == clipSeasonNumber && includeClips) continue
 
             val epUrl = JSON_URL_REGEX.find(post)?.groupValues?.get(1).orEmpty()
             val slugTitle = epUrl.takeIf { it.isNotBlank() }?.let { titleFromSlug(it) }.orEmpty()
@@ -1066,7 +1161,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             if (!seenGuids.add(guid)) continue
             val isClip = CLIP_GUID_SUFFIX.containsMatchIn(guid)
             if (isClip && !includeClips) continue
-            if (!isClip && seasonNumber == 0) continue
+            if (!isClip && seasonNumber == clipSeasonNumber && includeClips) continue
             val label = Parser.unescapeEntities(a.text().trim(), false).ifBlank { titleFromSlug(href) }
             val epOrigin = if (href.contains("wittytv.it", true)) WITTY_ORIGIN else MEDIASET_ORIGIN
             val raw = RawEp(
@@ -1082,30 +1177,34 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             if (isClip) clipItems.add(raw) else fullItems.add(raw)
         }
 
-        // Sort chronologically by broadcast release date (oldest -> newest)
-        val releaseOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+        val ascOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
             .thenBy { it.publishMs }
             .thenBy { it.origIdx }
-        val sortedFull = fullItems.sortedWith(releaseOrder).mapIndexed { i, r ->
+        val descOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+            .thenByDescending { it.publishMs }
+            .thenBy { it.origIdx }
+        val sortedFull = fullItems.sortedWith(if (newestFirst) descOrder else ascOrder).mapIndexed { i, r ->
             newEpisode(r.data, {
                 this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
                 this.season = seasonNumber
                 this.episode = i + 1
+                this.date = r.publishMs.takeIf { it > 0L }
                 this.description = r.description
             }, fix = false)
         }
-        val sortedClips = clipItems.sortedWith(releaseOrder).mapIndexed { i, r ->
+        val sortedClips = clipItems.sortedWith(descOrder).mapIndexed { i, r ->
             newEpisode(r.data, {
                 this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
-                this.season = 0
+                this.season = clipSeasonNumber
                 this.episode = i + 1
+                this.date = r.publishMs.takeIf { it > 0L }
                 this.description = r.description
             }, fix = false)
         }
         return sortedFull + sortedClips
     }
 
-    internal suspend fun loadWittyPage(url: String, htmlText: String): LoadResponse {
+    internal suspend fun loadWittyPage(url: String, htmlText: String, newestFirst: Boolean = true): LoadResponse {
         val doc = Jsoup.parse(htmlText, WITTY_ORIGIN)
         val title = Parser.unescapeEntities(
             doc.selectFirst("meta[property=og:title]")?.attr("content")?.substringBefore("|")?.trim()
@@ -1166,40 +1265,46 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val hasClip = items.any { it.isClip }
             val splitSeasons = hasFull && hasClip && MediasetSettings.showClips
 
-            // Witty lists newest first; sort chronologically ascending (oldest -> newest release order)
-            val releaseOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+            val ascOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
                 .thenBy { it.publishMs }
                 .thenByDescending { it.origIdx }
+            val descOrder = compareBy<RawEp> { if (it.publishMs > 0L) 0 else 1 }
+                .thenByDescending { it.publishMs }
+                .thenBy { it.origIdx }
+            val order = if (newestFirst) descOrder else ascOrder
 
             val eps = mutableListOf<Episode>()
             val seasonList = mutableListOf<SeasonData>()
             if (splitSeasons) {
-                val fulls = items.filter { !it.isClip }.sortedWith(releaseOrder).takeLast(80)
-                val clips = items.filter { it.isClip }.sortedWith(releaseOrder).takeLast(80)
+                val fulls = items.filter { !it.isClip }.sortedWith(order)
+                val clips = items.filter { it.isClip }.sortedWith(descOrder)
                 seasonList.add(SeasonData(1, "Puntate Intere"))
-                seasonList.add(SeasonData(0, "Clip ed Esterne"))
+                seasonList.add(SeasonData(2, "Clip e Servizi"))
                 fulls.forEachIndexed { i, r ->
                     eps.add(newEpisode(r.data, {
                         this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
                         this.season = 1
                         this.episode = i + 1
+                        this.date = r.publishMs.takeIf { it > 0L }
                     }, fix = false))
                 }
                 clips.forEachIndexed { i, r ->
                     eps.add(newEpisode(r.data, {
                         this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
-                        this.season = 0
+                        this.season = 2
                         this.episode = i + 1
+                        this.date = r.publishMs.takeIf { it > 0L }
                     }, fix = false))
                 }
             } else {
                 val filtered = if (!MediasetSettings.showClips && hasFull) items.filter { !it.isClip } else items
                 seasonList.add(SeasonData(1, "WittyTV"))
-                filtered.sortedWith(releaseOrder).takeLast(120).forEachIndexed { i, r ->
+                filtered.sortedWith(order).forEachIndexed { i, r ->
                     eps.add(newEpisode(r.data, {
                         this.name = formatEpisodeLabel(r.dateStr, r.durStr, r.title)
                         this.season = 1
                         this.episode = i + 1
+                        this.date = r.publishMs.takeIf { it > 0L }
                     }, fix = false))
                 }
             }
@@ -1253,9 +1358,9 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             return resolveGuid(guid, originFor(match.url), isLive = false, label = match.title, pageUrl = match.url, subtitleCallback = subtitleCallback, callback = callback)
         }
         val eps = if (originFor(match.url) == WITTY_ORIGIN) {
-            (loadWittyPage(match.url, htmlText) as? com.lagradost.cloudstream3.TvSeriesLoadResponse)?.episodes.orEmpty()
+            (loadWittyPage(match.url, htmlText, newestFirst = false) as? com.lagradost.cloudstream3.TvSeriesLoadResponse)?.episodes.orEmpty()
         } else {
-            extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false)
+            extractMediasetEpisodes(htmlText, seasonNumber = 1, includeClips = false, newestFirst = false)
         }
         val idx = ((ref.episode ?: 1) - 1).coerceIn(0, maxOf(0, eps.size - 1))
         val target = eps.getOrNull(idx) ?: return false

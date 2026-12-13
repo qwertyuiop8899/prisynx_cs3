@@ -1,4 +1,4 @@
-version = 8
+version = 9
 
 cloudstream {
     description = "Mediaset Infinity e WittyTV: dirette TV (clear DASH + Widevine), programmi, fiction, film e clip fino a 1080p con sottotitoli, QR login opzionale per SVOD e fallback EasyProxy."
