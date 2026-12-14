@@ -46,8 +46,8 @@ jobs:
         working-directory: src
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon make makePluginsJson
-          ./gradlew --no-daemon ensureJarCompatibility
+          ./gradlew --no-daemon make makePluginsJson || ./gradlew --no-daemon make makePluginsJson
+          ./gradlew --no-daemon ensureJarCompatibility || ./gradlew --no-daemon ensureJarCompatibility
           mkdir -p ../out
           cp **/build/*.cs3 ../out/
           cp **/build/*.jar ../out/ || true
