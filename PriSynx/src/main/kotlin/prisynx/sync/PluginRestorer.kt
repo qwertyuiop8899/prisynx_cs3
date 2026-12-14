@@ -35,8 +35,8 @@ object PluginRestorer {
         val tmp = File(dest.parentFile, dest.name + ".part")
         fun open(u: URL) = (u.openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) CloudStream")
-            connectTimeout = 15000
-            readTimeout = 60000
+            connectTimeout = 10000
+            readTimeout = 20000
         }
         var conn = open(URL(url))
         var hops = 0
