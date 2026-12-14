@@ -29,7 +29,6 @@ import okhttp3.Request
 import prisynx.providers.core.AudioSync
 import prisynx.providers.core.MediaMeta
 import prisynx.providers.core.MediaRef
-import prisynx.providers.core.ProviderOptions
 import prisynx.providers.core.TmdbProvider
 import prisynx.providers.core.UA_PC
 import prisynx.providers.core.VixMedia
@@ -60,6 +59,9 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
     companion object {
         @Volatile
         var appContext: Context? = null
+
+        @Volatile
+        var customServer: String = ""
 
         @Volatile
         var lastDebug: String = "Nessun test eseguito ancora. Apri un film/episodio su VidFastTest poi torna qui."
@@ -236,10 +238,11 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
 
         val season = ref.season ?: 1
         val episode = ref.episode ?: 1
+        val serverParam = customServer.trim().takeIf { it.isNotBlank() }?.let { "&server=${prisynx.providers.core.enc(it)}" }.orEmpty()
         val pageUrl = if (ref.isTv) {
-            "$mainUrl/tv/${ref.id}/$season/$episode?autoPlay=true"
+            "$mainUrl/tv/${ref.id}/$season/$episode?autoPlay=true$serverParam"
         } else {
-            "$mainUrl/movie/${ref.id}?autoPlay=true"
+            "$mainUrl/movie/${ref.id}?autoPlay=true$serverParam"
         }
 
         lastDebug = "Avvio test su: $pageUrl\nctx=${if (appContext != null) "ok" else "null"}"
@@ -277,7 +280,8 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         val tracks = master?.let { vixMedia(it.text, it.url) }.orEmpty()
         val audio = vixAudio(tracks)
         val vixSubs = vixSubtitles(tracks)
-        val sync = AudioSync.verdict(info, length, "vidfast")
+        val movyFallback = if (isSharedMovyCdn(captured.cdnHost)) AudioSync.match(info, length, "movy") else null
+        val sync = AudioSync.verdict(info, length, "vidfast", movyFallback)
 
         if (audio != null && master != null && !sync.measured && length >= 30 && info.jobs.status == null) {
             val reportLength = length.takeIf { it >= 30 } ?: ((meta.runtime ?: 90) * 60.0)
@@ -304,36 +308,22 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         }
 
         val hostTag = captured.cdnHost.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
-        val syncedOnly = ProviderOptions.syncedOnly
+        // Experimental plugin: always emit ITA + solo-video streams regardless of hub syncedOnly default.
         var emitted = 0
 
         for (source in sources.sortedByDescending { it.quality }) {
-            if (audio != null && master != null && (!syncedOnly || sync.delayMs != null)) {
+            if (audio != null && master != null) {
                 val delay = sync.delayMs
                 val shifted = if (delay != null && delay != 0) {
                     vixDelayedTracks(audio, vixSubs, master.headers, delay)
                 } else {
                     audio to vixSubs
                 }
-                if (shifted != null || !syncedOnly) {
-                    val (itaAudio, itaSubs) = shifted ?: (audio to vixSubs)
-                    emit(
-                        callback = callback,
-                        url = publishCombinedMaster(source.url, source.quality, itaAudio, itaSubs + extraSubs),
-                        label = "VidFastTest ${qualityLabel(source.quality)} ITA ${sync.badge}$hostTag",
-                        quality = source.quality,
-                        type = ExtractorLinkType.M3U8,
-                        referer = captured.referer,
-                        headers = captured.headers
-                    )
-                    emitted++
-                }
-            }
-            if (!syncedOnly) {
+                val (itaAudio, itaSubs) = shifted ?: (audio to vixSubs)
                 emit(
                     callback = callback,
-                    url = source.url,
-                    label = "VidFastTest ${qualityLabel(source.quality)} solo video$hostTag",
+                    url = publishCombinedMaster(source.url, source.quality, itaAudio, itaSubs + extraSubs),
+                    label = "VidFastTest ${qualityLabel(source.quality)} ITA ${sync.badge}$hostTag",
                     quality = source.quality,
                     type = ExtractorLinkType.M3U8,
                     referer = captured.referer,
@@ -341,6 +331,16 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 )
                 emitted++
             }
+            emit(
+                callback = callback,
+                url = source.url,
+                label = "VidFastTest ${qualityLabel(source.quality)} solo video$hostTag",
+                quality = source.quality,
+                type = ExtractorLinkType.M3U8,
+                referer = captured.referer,
+                headers = captured.headers
+            )
+            emitted++
         }
 
         lastDebug = "URL: $pageUrl\nEsito: OK ($emitted link emessi)\nCatturato: ${captured.url}\nPlaylist: ${playlist.diag}\nQualità: ${sources.map { it.quality }}\nDurata video: ${length}s\nVixAudio: ${audio != null}\nSync: ${sync.badge}\nWebView diag: ${captured.diag}"
@@ -658,6 +658,12 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
             )
         }
         return PlaylistResult(emptyList(), "HTTP ${resp.code} #EXTM3U senza tracce")
+    }
+
+    private fun isSharedMovyCdn(host: String): Boolean {
+        val h = host.lowercase()
+        return h.contains("goldenkite") || h.contains("vividstone") ||
+            h.contains("zenoak") || h.contains("mildtrail")
     }
 
     private fun inferQuality(url: String, fallback: Int): Int =
