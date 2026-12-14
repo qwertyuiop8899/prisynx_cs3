@@ -100,6 +100,12 @@ object HubSettings {
             kisskhHome = false
             kitsuHome = false
         }
+        // Keep only the 6 core Italian TopX platforms active by default (Top X Italia,
+        // Netflix, Apple TV+, NOW, Prime Video, Disney+) so the homepage loads fast and light.
+        if (!bool("topx_default_v51", false)) {
+            setBool("topx_default_v51", true)
+            clearTopxCatalogOverrides()
+        }
         ProviderOptions.torrentMaxResults = torrentMax
         ProviderOptions.syncedOnly = syncedOnly
     }
@@ -186,7 +192,18 @@ object HubSettings {
     /** Landscape manifest, used for the title backdrop when a TopX card is opened. */
     val topxLandscapeUrl: String get() = topxUrlFor(true)
 
-    fun isTopxCatalogEnabled(key: String) = bool("topx_cat_$key", true)
+    private val DEFAULT_TOPX_SLUGS = setOf(
+        "topx", "netflix", "apple-tv", "now", "amazon-prime", "disney"
+    )
+
+    fun isDefaultTopxKey(key: String): Boolean {
+        val id = key.substringAfter('/')
+        if (!id.startsWith("tx.it.")) return true
+        val slug = id.removePrefix("tx.it.").substringBefore('.')
+        return slug in DEFAULT_TOPX_SLUGS
+    }
+
+    fun isTopxCatalogEnabled(key: String) = bool("topx_cat_$key", isDefaultTopxKey(key))
     fun setTopxCatalogEnabled(key: String, on: Boolean) = setBool("topx_cat_$key", on)
 
     fun <T> orderTopx(catalogs: List<T>, key: (T) -> String): List<T> {
@@ -353,6 +370,7 @@ object HubSettings {
     fun applyEssentialHomePreset() {
         topxEnabled = true
         topxMondo = false
+        clearTopxCatalogOverrides()
         tmdbHome = true
         tmdbRows.forEach { setTmdbRowEnabled(it, it.defaultOn) }
         kitsuHome = false
@@ -360,6 +378,14 @@ object HubSettings {
         realtimeHome = false
         mediasetHome = false
         kisskhHome = false
+    }
+
+    private fun clearTopxCatalogOverrides() {
+        val editor = prefs?.edit() ?: return
+        prefs?.all?.keys
+            ?.filter { it.startsWith("topx_cat_") }
+            ?.forEach { editor.remove(it) }
+        editor.apply()
     }
 
     fun saveHomeOrder(order: List<String>) {

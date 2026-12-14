@@ -26,8 +26,11 @@ import prisynx.providers.core.KitsuRef
 import prisynx.providers.core.MediaMeta
 import prisynx.providers.core.MediaRef
 import prisynx.providers.core.TmdbProvider
+import prisynx.providers.core.TmdbRow
+import prisynx.providers.core.TmdbRowResult
 import prisynx.providers.core.isTmdbAnime
 import prisynx.providers.core.kitsuCard
+import java.util.concurrent.ConcurrentHashMap
 
 class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie, TvType.Live)
@@ -39,7 +42,12 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             emptyList()
         }
         return coroutineScope {
-            val tmdbJob = rows.map { spec -> async { fetchRow(spec.row, page) } }
+            val tmdbJob = rows.map { spec ->
+                async {
+                    if (page <= 1) fetchHomeTmdbRowCached(spec.row)
+                    else withTimeoutOrNull(6_000L) { fetchRow(spec.row, page) } ?: TmdbRowResult(spec.row.name, emptyList(), false)
+                }
+            }
             val topxJob = async { if (page <= 1 && HubSettings.topxEnabled) topxRows() else emptyList() }
             val raiJob = async { if (page <= 1 && HubSettings.raiHome) raiRows() else emptyList() }
             val realtimeJob = async {
@@ -234,23 +242,52 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         return RaiHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
     }
 
+    private suspend fun fetchHomeTmdbRowCached(spec: TmdbRow): TmdbRowResult {
+        val url = tmdbUrl(
+            spec.path,
+            listOfNotNull(spec.extra.takeIf { it.isNotBlank() }, "page=1").joinToString("&")
+        )
+        val root = TmdbHomeCache.getRowJson(spec) { fetchJson(url, timeout = 6) }
+            ?: return TmdbRowResult(spec.name, emptyList(), false)
+        val list = root.path("results").mapNotNull { node ->
+            val isTv = spec.forcedTv ?: (node.path("media_type").asText("") == "tv")
+            if (spec.forcedTv == null && node.path("media_type").asText("") !in listOf("movie", "tv")) {
+                return@mapNotNull null
+            }
+            if (isTv && !supportsTv) return@mapNotNull null
+            if (!isTv && !supportsMovies) return@mapNotNull null
+            cardOf(node, isTv)
+        }.take(spec.limit)
+        val totalPages = root.path("total_pages").asInt(1).coerceAtLeast(1)
+        return TmdbRowResult(spec.name, list, list.isNotEmpty() && 1 < totalPages)
+    }
+
     private suspend fun topxRows(): List<HomePageList> {
         val url = HubSettings.topxUrl
         val landscape = HubSettings.topxLandscape
-        val catalogs = HubSettings.orderTopx(TopX.catalogs(url)) { it.key }
-            .filter { (!it.isMondo || HubSettings.topxMondo) && HubSettings.isTopxCatalogEnabled(it.key) }
+        val catalogs = withTimeoutOrNull(6_000L) {
+            HubSettings.orderTopx(TopX.catalogs(url)) { it.key }
+                .filter { (!it.isMondo || HubSettings.topxMondo) && HubSettings.isTopxCatalogEnabled(it.key) }
+        }.orEmpty()
+        if (catalogs.isEmpty()) return emptyList()
         val gate = Semaphore(6)
-        return coroutineScope {
-            catalogs.map { catalog ->
-                async {
-                    gate.withPermit {
-                        val cards = TopX.items(url, catalog).map { item -> card(item) }
-                        if (cards.isEmpty()) null
-                        else HomePageList(catalog.label, cards, isHorizontalImages = landscape)
+        val results = ConcurrentHashMap<Int, HomePageList>()
+        withTimeoutOrNull(8_000L) {
+            coroutineScope {
+                catalogs.mapIndexed { index, catalog ->
+                    async {
+                        gate.withPermit {
+                            val items = withTimeoutOrNull(6_000L) { TopX.items(url, catalog) }.orEmpty()
+                            val cards = items.map { item -> card(item) }
+                            if (cards.isNotEmpty()) {
+                                results[index] = HomePageList(catalog.label, cards, isHorizontalImages = landscape)
+                            }
+                        }
                     }
-                }
-            }.awaitAll().filterNotNull()
+                }.awaitAll()
+            }
         }
+        return catalogs.indices.mapNotNull { results[it] }
     }
 
     private suspend fun card(item: TopxItem): SearchResponse {

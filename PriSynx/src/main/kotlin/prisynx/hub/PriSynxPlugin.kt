@@ -10,6 +10,8 @@ import prisynx.providers.KissKHSettings
 class PriSynxPlugin : Plugin() {
     override fun load(context: Context) {
         HubSettings.init(context)
+        TopX.init(context)
+        TmdbHomeCache.init(context)
         KissKHSettings.attach(context)
         MediasetSettings.init(context)
         registerMainAPI(PriSynxProvider())

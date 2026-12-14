@@ -462,6 +462,16 @@ object HubSettingsDialog {
                     refresh(ui, "topx_none")
                 }.apply { tag = "topx_none" }, weightParams(c, left = 8))
                 box.addView(bulk, rowParams(c))
+                box.addView(actionRow(
+                    c,
+                    "Solo principali (TopX Italia, Netflix, Apple, NOW, Prime, Disney+)",
+                    "Ripristina i 12 cataloghi veloci predefiniti"
+                ) {
+                    catalogs.forEach {
+                        HubSettings.setTopxCatalogEnabled(it.key, HubSettings.isDefaultTopxKey(it.key))
+                    }
+                    refresh(ui, "topx_core")
+                }.apply { tag = "topx_core" }, rowParams(c))
                 ordered.forEachIndexed { index, catalog ->
                     val mondoBlocked = catalog.isMondo && !HubSettings.topxMondo
                     box.addView(orderRow(
@@ -1153,6 +1163,7 @@ object HubSettingsDialog {
                 .setPositiveButton("Ripristina") { _, _ ->
                     HubSettings.resetAll()
                     TopX.clearCache()
+                    TmdbHomeCache.clearCache()
                     KissKHHub.clearCache()
                     RealtimeHub.clearCache()
                     MediasetHub.clearCache()
