@@ -39,7 +39,7 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.racz.to") {
         "https://www.racz.to",
         "https://www.movy.sx"
     )
-    private val servers = listOf("miami", "boise", "atlanta", "orlando", "phoenix")
+    private val servers = listOf("miami", "boise", "atlanta", "orlando", "phoenix", "seattle")
     private val qualities = listOf(2160, 1080, 720)
 
     private val movyUa =
@@ -215,12 +215,16 @@ class MovyitaProvider : TmdbProvider("MovyITA", "https://www.racz.to") {
     private fun originOf(url: String): String =
         Regex("^https?://[^/]+", RegexOption.IGNORE_CASE).find(url)?.value ?: url.trimEnd('/')
 
-    private fun movyHeaders(site: String = activeSite): Map<String, String> = mapOf(
-        "User-Agent" to movyUa,
-        "Accept" to "*/*",
-        "Origin" to site,
-        "Referer" to "$site/"
-    )
+    private fun movyHeaders(site: String = activeSite): Map<String, String> {
+        val origin = originOf(site)
+        return mapOf(
+            "User-Agent" to movyUa,
+            "Accept" to "*/*",
+            "Accept-Language" to "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Origin" to origin,
+            "Referer" to "$origin/"
+        )
+    }
 
     private suspend fun getSeed(mediaId: Int): String? {
         seedFrom(apiBase, mediaId, movyHeaders())?.let { return it }
