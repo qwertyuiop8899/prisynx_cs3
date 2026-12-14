@@ -61,29 +61,49 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         @Volatile
         var appContext: Context? = null
 
+        @Volatile
+        var lastDebug: String = "Nessun test eseguito ancora. Apri un film/episodio su VidFastTest poi torna qui."
+
         private const val TAG = "VidFastTest"
         private const val WEBVIEW_TIMEOUT_MS = 25_000L
         private const val POLL_INTERVAL_MS = 700L
 
-        private val STREAM_URL_RE = Regex(
-            "^(?!.*(?:doubleclick|googlesyndication|adservice|analytics|telemetry|/wyzie|/cdn-cgi/|/_next/|/_protection/|/vf/events))https?://.*(?:\\.m3u8(?:$|\\?|#)|master\\.txt(?:$|\\?|#)|/playlist/|/hls/)",
+        private val ASSET_EXT_RE = Regex(
+            "\\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|woff2?|ttf|eot|ico|vfm|map)(?:$|\\?|#)",
             RegexOption.IGNORE_CASE
         )
-        private val ASSET_EXT_RE = Regex(
-            "\\.(?:js|css|png|jpe?g|webp|gif|svg|woff2?|ttf|ico|vfm)(?:$|\\?)",
+        private val STREAM_URL_RE = Regex(
+            "^(?!.*(?:doubleclick|googlesyndication|adservice|analytics|telemetry|/wyzie|/cdn-cgi/|/_next/|/_protection/|/vf/events))https?://.*(?:\\.m3u8(?:$|\\?|#)|master\\.txt(?:$|\\?|#))",
             RegexOption.IGNORE_CASE
         )
 
         private const val PROBE_JS = """
 (function(){
   if (!window.__vfState) {
-    window.__vfState = { streamUrl: "", calls: [], err: "", clicked: false, title: "" };
+    window.__vfState = { streamUrl: "", calls: [], err: "", clicked: false, title: "", vids: 0, body: "" };
     var st = window.__vfState;
+    try {
+      Object.defineProperty(document, "hidden", { configurable: true, get: function(){ return false; } });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: function(){ return "visible"; } });
+    } catch (e) {}
+    if (!window.__vfRafPatched) {
+      window.__vfRafPatched = true;
+      var origRaf = window.requestAnimationFrame;
+      window.requestAnimationFrame = function(cb) {
+        if (document.hasFocus && document.hasFocus() && origRaf) {
+          return origRaf.call(window, cb);
+        }
+        return setTimeout(function(){ cb(performance.now()); }, 16);
+      };
+    }
     function pushCall(tag) {
-      if (st.calls.length < 12) st.calls.push(tag);
+      if (st.calls.length < 18) st.calls.push(tag);
+    }
+    function isStaticAsset(u) {
+      return /\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|woff2?|ttf|ico|vfm|map)(?:$|\?|#)/i.test(u);
     }
     function noteUrl(u, body) {
-      if (!u || typeof u !== "string") return;
+      if (!u || typeof u !== "string" || isStaticAsset(u)) return;
       if (!st.streamUrl && body && body.indexOf("#EXTM3U") !== -1) {
         st.streamUrl = u;
       } else if (!st.streamUrl && (/\.m3u8(?:$|\?|#)|master\.txt(?:$|\?|#)/i).test(u) && u.indexOf("vidfast.vc") === -1) {
@@ -96,18 +116,18 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         var u = typeof input === "string" ? input : (input && input.url ? input.url : "");
         return origFetch.apply(this, arguments).then(function(res) {
           try {
-            if (u && (u.indexOf("/n/") !== -1 || u.indexOf("/_protection/") !== -1 || u.indexOf("/cdn-cgi/") !== -1 || res.status >= 400 || (/\.m3u8|master|playlist|hls/i).test(u))) {
-              var shortU = u.replace(/^https?:\/\/[^\/]+/, "").slice(0, 48);
-              pushCall(res.status + ":" + shortU);
+            if (u && !isStaticAsset(u)) {
+              var shortU = u.replace(/^https?:\/\/(www\.)?vidfast\.vc/, "").slice(0, 52);
+              pushCall("F:" + res.status + ":" + shortU);
             }
             var ct = (res.headers && res.headers.get("content-type")) || "";
-            if (res.ok && (ct.indexOf("mpegurl") !== -1 || ct.indexOf("text") !== -1 || (/\.m3u8|master|playlist|hls/i).test(u))) {
+            if (res.ok && !isStaticAsset(u) && (ct.indexOf("mpegurl") !== -1 || ct.indexOf("text") !== -1 || ct.indexOf("json") !== -1 || (/\.m3u8|master|playlist|hls/i).test(u))) {
               res.clone().text().then(function(t) { noteUrl(u, t); }).catch(function(){});
             }
           } catch (e) {}
           return res;
         }).catch(function(err) {
-          pushCall("ERR:" + String(u).slice(0, 40));
+          if (u && !isStaticAsset(u)) pushCall("F_ERR:" + String(u).slice(0, 40));
           throw err;
         });
       };
@@ -125,10 +145,10 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         xhr.addEventListener("load", function() {
           try {
             var u = xhr.__vfUrl || "";
-            if (u && (u.indexOf("/n/") !== -1 || u.indexOf("/_protection/") !== -1 || xhr.status >= 400 || (/\.m3u8|master|playlist/i).test(u))) {
-              pushCall(xhr.status + ":" + u.replace(/^https?:\/\/[^\/]+/, "").slice(0, 48));
+            if (u && !isStaticAsset(u)) {
+              pushCall("X:" + xhr.status + ":" + u.replace(/^https?:\/\/(www\.)?vidfast\.vc/, "").slice(0, 52));
             }
-            if (xhr.status >= 200 && xhr.status < 400 && typeof xhr.responseText === "string") {
+            if (xhr.status >= 200 && xhr.status < 400 && !isStaticAsset(u) && typeof xhr.responseText === "string") {
               noteUrl(u, xhr.responseText);
             }
           } catch (e) {}
@@ -141,15 +161,17 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
   var st = window.__vfState;
   st.title = (document.title || "").slice(0, 60);
   var bodyTxt = (document.body && document.body.innerText ? document.body.innerText : "").replace(/\s+/g, " ").trim();
+  st.body = bodyTxt.slice(0, 100);
   if (/Attention Required|Sorry, you have been blocked|Just a moment|Checking your browser/i.test(st.title + " " + bodyTxt)) {
     st.err = "Cloudflare block";
   } else if (/All playback servers failed|Internal player status/i.test(bodyTxt)) {
     st.err = bodyTxt.slice(0, 90);
   }
   var vids = document.querySelectorAll("video");
+  st.vids = vids.length;
   for (var i = 0; i < vids.length; i++) {
     var src = vids[i].currentSrc || vids[i].src || "";
-    if (src && src.indexOf("http") === 0 && src.indexOf("vidfast.vc") === -1 && !st.streamUrl) {
+    if (src && src.indexOf("http") === 0 && !isStaticAsset(src) && src.indexOf("vidfast.vc") === -1 && !st.streamUrl) {
       st.streamUrl = src;
     }
     if (vids[i].paused && !st.err) {
@@ -167,7 +189,7 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
     var entries = performance.getEntriesByType("resource") || [];
     for (var j = 0; j < entries.length; j++) {
       var n = entries[j].name || "";
-      if ((/\.m3u8(?:$|\?|#)|master\.txt(?:$|\?|#)/i).test(n) && n.indexOf("vidfast.vc") === -1) {
+      if (!isStaticAsset(n) && (/\.m3u8(?:$|\?|#)|master\.txt(?:$|\?|#)/i).test(n) && n.indexOf("vidfast.vc") === -1) {
         st.streamUrl = n;
         break;
       }
@@ -184,7 +206,8 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         val url: String,
         val headers: Map<String, String>,
         val referer: String,
-        val cdnHost: String
+        val cdnHost: String,
+        val diag: String = ""
     )
 
     private data class CaptureResult(
@@ -196,6 +219,11 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         val url: String,
         val quality: Int,
         val premeasuredLength: Double? = null
+    )
+
+    private data class PlaylistResult(
+        val sources: List<Source>,
+        val diag: String
     )
 
     override suspend fun resolve(
@@ -214,6 +242,8 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
             "$mainUrl/movie/${ref.id}?autoPlay=true"
         }
 
+        lastDebug = "Avvio test su: $pageUrl\nctx=${if (appContext != null) "ok" else "null"}"
+
         val (capture, master, info, wyzieSubs) = coroutineScope {
             val web = async { captureStream(pageUrl) }
             val vix = async { fetchVixMaster(ref.id, ref.isTv, season, episode) }
@@ -225,14 +255,18 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         val captured = capture.stream
         if (captured == null) {
             val msg = capture.diagnostic.ifBlank { "nessun flusso m3u8 intercettato (${WEBVIEW_TIMEOUT_MS / 1000}s)" }
-            Log.w(TAG, "VidFastTest failed for $pageUrl: $msg")
+            lastDebug = "URL: $pageUrl\nEsito: FALLITO in cattura WebView\nDettagli:\n$msg"
+            Log.w(TAG, lastDebug)
             showToast("VidFastTest: $msg")
             return false
         }
 
-        val sources = expandPlaylist(captured.url, captured.headers)
+        val playlist = expandPlaylist(captured.url, captured.headers)
+        val sources = playlist.sources
         if (sources.isEmpty()) {
-            showToast("VidFastTest: playlist vuota (${captured.cdnHost})")
+            lastDebug = "URL: $pageUrl\nCatturato: ${captured.url}\nHost: ${captured.cdnHost}\nWebView diag: ${captured.diag}\nPlaylist FAIL: ${playlist.diag}"
+            Log.w(TAG, lastDebug)
+            showToast("VidFastTest: ${playlist.diag}")
             return false
         }
 
@@ -308,6 +342,8 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 emitted++
             }
         }
+
+        lastDebug = "URL: $pageUrl\nEsito: OK ($emitted link emessi)\nCatturato: ${captured.url}\nPlaylist: ${playlist.diag}\nQualità: ${sources.map { it.quality }}\nDurata video: ${length}s\nVixAudio: ${audio != null}\nSync: ${sync.badge}\nWebView diag: ${captured.diag}"
         return emitted > 0
     }
 
@@ -326,15 +362,26 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         val deferred = CompletableDeferred<CaptureResult>()
         val mainHandler = Handler(Looper.getMainLooper())
         val notes = Collections.synchronizedList(mutableListOf<String>())
+        var lastTitle = ""
+        var lastBody = ""
+        var lastVids = 0
         var webViewRef: WebView? = null
         var webViewUa = UA_PC
         var pollRunnable: Runnable? = null
 
         fun addNote(entry: String) {
-            if (notes.size < 12 && !notes.contains(entry)) notes.add(entry)
+            if (notes.size < 20 && !notes.contains(entry)) notes.add(entry)
         }
 
-        fun buildStream(url: String, reqHeaders: Map<String, String>): CapturedStream {
+        fun formatDiag(reason: String): String = buildString {
+            append(reason)
+            if (lastTitle.isNotBlank()) append("\nTitle: ").append(lastTitle)
+            if (lastBody.isNotBlank()) append("\nBody: ").append(lastBody)
+            append("\nVids: ").append(lastVids)
+            if (notes.isNotEmpty()) append("\nCalls:\n- ").append(notes.joinToString("\n- "))
+        }
+
+        fun buildStream(url: String, reqHeaders: Map<String, String>, via: String): CapturedStream {
             val referer = reqHeaders["Referer"]?.ifBlank { null }
                 ?: reqHeaders["referer"]?.ifBlank { null }
                 ?: "$mainUrl/"
@@ -350,7 +397,7 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 ?: runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }
             if (cookie != null) headers["Cookie"] = cookie
             val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
-            return CapturedStream(url, headers, referer, host)
+            return CapturedStream(url, headers, referer, host, formatDiag("via=$via"))
         }
 
         fun finish(result: CaptureResult) {
@@ -389,10 +436,12 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
 
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        addNote("onPageStarted:${url?.take(45)}")
                         view?.evaluateJavascript(PROBE_JS, null)
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        addNote("onPageFinished")
                         view?.evaluateJavascript(PROBE_JS, null)
                     }
 
@@ -401,15 +450,13 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val url = request.url.toString()
-                        if (STREAM_URL_RE.containsMatchIn(url)) {
+                        if (!ASSET_EXT_RE.containsMatchIn(url) && STREAM_URL_RE.containsMatchIn(url)) {
                             Log.i(TAG, "Intercepted stream: $url")
-                            finish(CaptureResult(stream = buildStream(url, request.requestHeaders)))
+                            finish(CaptureResult(stream = buildStream(url, request.requestHeaders, "shouldInterceptRequest")))
                             return null
                         }
-                        if (!ASSET_EXT_RE.containsMatchIn(url) &&
-                            (url.contains("/n/") || url.contains("/_protection/") || url.contains("/cdn-cgi/"))
-                        ) {
-                            addNote(url.substringAfter("vidfast.vc").take(45))
+                        if (!ASSET_EXT_RE.containsMatchIn(url) && !url.contains("/_next/")) {
+                            addNote("W:" + url.replace(Regex("^https?://(www\\.)?vidfast\\.vc"), "").take(50))
                         }
                         return super.shouldInterceptRequest(view, request)
                     }
@@ -423,10 +470,10 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                             val code = errorResponse.statusCode
                             val u = request.url.toString()
                             if (u.contains("vidfast.vc") && !ASSET_EXT_RE.containsMatchIn(u)) {
-                                val shortU = u.substringAfter("vidfast.vc").take(40)
+                                val shortU = u.substringAfter("vidfast.vc").take(45)
                                 addNote("HTTP$code:$shortU")
                                 if (request.isForMainFrame && (code == 403 || code >= 500)) {
-                                    finish(CaptureResult(diagnostic = "HTTP $code su vidfast.vc (Cloudflare/blocco)"))
+                                    finish(CaptureResult(diagnostic = formatDiag("HTTP $code su vidfast.vc (Cloudflare/blocco)")))
                                 }
                             }
                         }
@@ -459,17 +506,18 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                             parseProbeResult(raw)?.let { state ->
                                 val streamUrl = state.path("streamUrl").asText("").trim()
                                 val err = state.path("err").asText("").trim()
-                                val title = state.path("title").asText("").trim()
+                                lastTitle = state.path("title").asText("").trim()
+                                lastBody = state.path("body").asText("").trim()
+                                lastVids = state.path("vids").asInt(0)
                                 val jsCalls = state.path("calls").mapNotNull { it.asText("").ifBlank { null } }
                                 jsCalls.forEach(::addNote)
                                 if (streamUrl.startsWith("http://") || streamUrl.startsWith("https://")) {
                                     Log.i(TAG, "JS captured stream: $streamUrl")
-                                    finish(CaptureResult(stream = buildStream(streamUrl, emptyMap())))
+                                    finish(CaptureResult(stream = buildStream(streamUrl, emptyMap(), "jsProbe")))
                                     return@evaluateJavascript
                                 }
                                 if (err.isNotBlank()) {
-                                    val tail = notes.takeLast(4).joinToString(", ")
-                                    finish(CaptureResult(diagnostic = "$err | $title | $tail"))
+                                    finish(CaptureResult(diagnostic = formatDiag(err)))
                                     return@evaluateJavascript
                                 }
                             }
@@ -483,7 +531,7 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 mainHandler.postDelayed(poller, POLL_INTERVAL_MS)
                 wv.loadUrl(pageUrl, mapOf("Referer" to "$mainUrl/"))
             } catch (e: Exception) {
-                finish(CaptureResult(diagnostic = "WebView init error: ${e.message}"))
+                finish(CaptureResult(diagnostic = formatDiag("WebView init error: ${e.message}")))
             }
         }
 
@@ -491,13 +539,12 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
             withTimeoutOrNull(WEBVIEW_TIMEOUT_MS) { deferred.await() }
         } finally {
             if (!deferred.isCompleted) {
-                finish(CaptureResult(diagnostic = "cancelled"))
+                finish(CaptureResult(diagnostic = formatDiag("cancelled")))
             }
         }
         if (result != null) return result
 
-        val tail = notes.takeLast(5).joinToString(" | ")
-        val diag = if (tail.isNotBlank()) "timeout 25s ($tail)" else "timeout 25s (nessuna chiamata player)"
+        val diag = formatDiag("timeout ${WEBVIEW_TIMEOUT_MS / 1000}s (nessuno stream m3u8)")
         finish(CaptureResult(diagnostic = diag))
         return CaptureResult(diagnostic = diag)
     }
@@ -539,24 +586,31 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         )
         req.header("Cookie")?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
         val host = runCatching { URI(streamUrl).host.orEmpty() }.getOrDefault("")
-        return CaptureResult(stream = CapturedStream(streamUrl, headers, referer, host))
+        return CaptureResult(stream = CapturedStream(streamUrl, headers, referer, host, "via=WebViewResolver"))
     }
 
     private fun showToast(message: String) {
         val ctx = appContext ?: return
         Handler(Looper.getMainLooper()).post {
-            runCatching { Toast.makeText(ctx, message.take(160), Toast.LENGTH_LONG).show() }
+            runCatching { Toast.makeText(ctx, message.take(180), Toast.LENGTH_LONG).show() }
         }
     }
 
     private suspend fun expandPlaylist(
         url: String,
         headers: Map<String, String>
-    ): List<Source> {
-        val text = try {
-            net.get(url, headers = headers, timeout = 15).text
+    ): PlaylistResult {
+        val resp = try {
+            net.get(url, headers = headers, timeout = 15)
         } catch (e: Exception) {
-            return listOf(Source(url, inferQuality(url, 1080)))
+            return PlaylistResult(emptyList(), "GET fallita: ${e.message}")
+        }
+        val text = resp.text
+        if (resp.code !in 200..299 || !text.contains("#EXTM3U")) {
+            return PlaylistResult(
+                emptyList(),
+                "HTTP ${resp.code} non-EXTM3U: ${text.replace(Regex("\\s+"), " ").take(80)}"
+            )
         }
         if (text.contains("#EXT-X-STREAM-INF")) {
             val byQuality = linkedMapOf<Int, Pair<Int, String>>()
@@ -585,19 +639,25 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 }
             }
             if (byQuality.isNotEmpty()) {
-                return byQuality.entries.map { Source(it.value.second, it.key) }
+                return PlaylistResult(
+                    byQuality.entries.map { Source(it.value.second, it.key) },
+                    "HTTP ${resp.code} master (${byQuality.keys})"
+                )
             }
         }
-        if (text.contains("#EXTM3U") && text.contains("#EXTINF:")) {
-            return listOf(
-                Source(
-                    url = url,
-                    quality = inferQuality(url, 1080),
-                    premeasuredLength = AudioSync.playlistLength(text)
-                )
+        if (text.contains("#EXTINF:")) {
+            return PlaylistResult(
+                listOf(
+                    Source(
+                        url = url,
+                        quality = inferQuality(url, 1080),
+                        premeasuredLength = AudioSync.playlistLength(text)
+                    )
+                ),
+                "HTTP ${resp.code} media"
             )
         }
-        return listOf(Source(url, inferQuality(url, 1080)))
+        return PlaylistResult(emptyList(), "HTTP ${resp.code} #EXTM3U senza tracce")
     }
 
     private fun inferQuality(url: String, fallback: Int): Int =

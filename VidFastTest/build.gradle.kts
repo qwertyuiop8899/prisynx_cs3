@@ -2,10 +2,10 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
 }
 
-version = 2
+version = 3
 
 cloudstream {
-    description = "VidFastTest (sperimentale): estrazione diretta vidfast.vc tramite WebView + diagnostica e audio ITA VixSrc/AutoSync."
+    description = "VidFastTest (sperimentale): estrazione diretta vidfast.vc tramite WebView + log diagnostico in Impostazioni."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
