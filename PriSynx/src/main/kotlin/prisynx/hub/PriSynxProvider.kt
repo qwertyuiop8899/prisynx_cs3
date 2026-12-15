@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.syncproviders.SyncIdName
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
@@ -34,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie, TvType.Live)
+    override val supportedSyncNames = setOf(SyncIdName.Simkl, SyncIdName.Anilist, SyncIdName.MyAnimeList)
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val rows = if (HubSettings.tmdbHome) {
