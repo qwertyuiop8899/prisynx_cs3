@@ -46,10 +46,18 @@ object MediasetSettings {
         get() = resolvedPrefs()?.getBoolean("show_clips", true) ?: true
         set(value) { resolvedPrefs()?.edit()?.putBoolean("show_clips", value)?.apply() }
 
-    /** False = ultime 100 clip (veloce e leggero); True = tutte le clip disponibili senza limite. */
+    /** False = ultime 100 clip (veloce e leggero); True = usa maxClips (0 = tutte senza limite). */
     var unlimitedClips: Boolean
         get() = resolvedPrefs()?.getBoolean("unlimited_clips", false) ?: false
         set(value) { resolvedPrefs()?.edit()?.putBoolean("unlimited_clips", value)?.apply() }
+
+    /** Limite massimo clip quando unlimitedClips=true (0 = tutte senza limite). */
+    var maxClips: Int
+        get() = resolvedPrefs()?.getInt("max_clips", 0) ?: 0
+        set(value) { resolvedPrefs()?.edit()?.putInt("max_clips", value)?.apply() }
+
+    fun effectiveClipLimit(): Int =
+        if (!unlimitedClips) 100 else if (maxClips <= 0) Int.MAX_VALUE else maxClips
 
     var showWitty: Boolean
         get() = resolvedPrefs()?.getBoolean("show_witty", true) ?: true

@@ -865,7 +865,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
         val fulls = items.filter { it.isFull }
         val clipOrder = compareByDescending<WittyItem> { it.published > 0L }.thenByDescending { it.published }
         val clipsAll = items.filterNot { it.isFull }.sortedWith(clipOrder)
-        val clips = if (MediasetSettings.unlimitedClips) clipsAll else clipsAll.take(100)
+        val clipLimit = MediasetSettings.effectiveClipLimit()
+        val clips = if (clipLimit == Int.MAX_VALUE) clipsAll else clipsAll.take(clipLimit)
         val split = fulls.isNotEmpty() && clips.isNotEmpty() && MediasetSettings.showClips
         val episodes = mutableListOf<Episode>()
         val seasons = mutableListOf<SeasonData>()
@@ -1229,7 +1230,8 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             ":publishInfo_lastPublished|asc,tvSeasonEpisodeNumber|asc"
         }
         var full = fetchEditorial(seriesId, "Full Episode", fullSort, FULL_EPISODE_LIMIT, seen)
-        val clipCap = if (MediasetSettings.unlimitedClips) CLIP_LIMIT else 100
+        val clipLimit = MediasetSettings.effectiveClipLimit()
+        val clipCap = if (clipLimit == Int.MAX_VALUE) CLIP_LIMIT else clipLimit.coerceAtMost(CLIP_LIMIT)
         var clips = if (MediasetSettings.showClips) {
             fetchEditorial(seriesId, "Clip", ":publishInfo_lastPublished|desc", clipCap, seen)
         } else {
@@ -1240,7 +1242,7 @@ class MediasetProvider : TmdbProvider("Mediaset", MEDIASET_ORIGIN) {
             val all = fetchUnfiltered(seriesId, seen)
             val fullFromAll = all.filter { !it.isClip }.toMutableList()
             val clipsFromAll = if (MediasetSettings.showClips) {
-                all.filter { it.isClip }.let { if (MediasetSettings.unlimitedClips) it else it.take(100) }
+                all.filter { it.isClip }.let { if (clipLimit == Int.MAX_VALUE) it else it.take(clipLimit) }
             } else {
                 emptyList()
             }

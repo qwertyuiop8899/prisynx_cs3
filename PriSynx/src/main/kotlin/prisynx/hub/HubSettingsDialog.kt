@@ -27,6 +27,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.runBlocking
@@ -715,11 +716,53 @@ object HubSettingsDialog {
             get = { MediasetSettings.showClips },
             set = { MediasetSettings.showClips = it }
         ), rowParams(c))
+        val clipSteps = intArrayOf(100, 250, 500, 1000, 2000, 5000, 0)
+        fun clipLabel(v: Int): String = if (v <= 0) "TUTTI" else v.toString()
+        val sliderContainer = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 12))
+            background = rowBackground(c)
+            visibility = if (MediasetSettings.unlimitedClips) View.VISIBLE else View.GONE
+        }
+        val sliderTitle = TextView(c).apply {
+            text = "Limite massimo Clip e Servizi: ${clipLabel(MediasetSettings.maxClips)}"
+            setTextColor(TEXT)
+            textSize = 14f
+        }
+        val sliderSub = TextView(c).apply {
+            text = "Trascina o usa frecce ◀ ▶ per scegliere (100 – 5000 – TUTTI)"
+            setTextColor(SUB)
+            textSize = 12f
+            setPadding(0, dp(c, 2), 0, dp(c, 6))
+        }
+        val seekBar = SeekBar(c).apply {
+            max = clipSteps.lastIndex
+            val curIdx = clipSteps.indexOf(MediasetSettings.maxClips).let { if (it >= 0) it else clipSteps.lastIndex }
+            progress = curIdx
+            isFocusable = true
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pos: Int, fromUser: Boolean) {
+                    val v = clipSteps[pos.coerceIn(0, clipSteps.lastIndex)]
+                    MediasetSettings.maxClips = v
+                    sliderTitle.text = "Limite massimo Clip e Servizi: ${clipLabel(v)}"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        sliderContainer.addView(sliderTitle)
+        sliderContainer.addView(sliderSub)
+        sliderContainer.addView(seekBar)
+
         ui.content.addView(toggleRow(c, "Tutte le Clip e Servizi (senza limite)",
-            "OFF = ultime 100 clip (veloce, consigliato) · ON = tutte le clip senza limite",
+            "OFF = ultime 100 clip (veloce, consigliato) · ON = usa barra qui sotto (default TUTTI)",
             get = { MediasetSettings.unlimitedClips },
-            set = { MediasetSettings.unlimitedClips = it }
+            set = {
+                MediasetSettings.unlimitedClips = it
+                sliderContainer.visibility = if (it) View.VISIBLE else View.GONE
+            }
         ), rowParams(c))
+        ui.content.addView(sliderContainer, rowParams(c))
         ui.content.addView(toggleRow(c, "Includi WittyTV nella ricerca", null,
             get = { MediasetSettings.showWitty },
             set = {
