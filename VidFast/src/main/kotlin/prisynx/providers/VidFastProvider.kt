@@ -54,7 +54,7 @@ import java.util.Collections
  * Android via an off-screen WebView (with `WebViewResolver` fallback) plus
  * live diagnostics, VixSrc Italian audio, and AutoSync offsets.
  */
-class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
+class VidFastProvider : TmdbProvider("VidFast", "https://vidfast.vc") {
 
     companion object {
         @Volatile
@@ -64,9 +64,9 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         var customServer: String = ""
 
         @Volatile
-        var lastDebug: String = "Nessun test eseguito ancora. Apri un film/episodio su VidFastTest poi torna qui."
+        var lastDebug: String = "Nessun test eseguito ancora. Apri un film/episodio su VidFast poi torna qui."
 
-        private const val TAG = "VidFastTest"
+        private const val TAG = "VidFast"
         private const val WEBVIEW_TIMEOUT_MS = 25_000L
         private const val POLL_INTERVAL_MS = 700L
 
@@ -260,7 +260,11 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
             val msg = capture.diagnostic.ifBlank { "nessun flusso m3u8 intercettato (${WEBVIEW_TIMEOUT_MS / 1000}s)" }
             lastDebug = "URL: $pageUrl\nEsito: FALLITO in cattura WebView\nDettagli:\n$msg"
             Log.w(TAG, lastDebug)
-            showToast("VidFastTest: $msg")
+            return false
+        }
+        if (!isSharedMovyCdn(captured.cdnHost)) {
+            lastDebug = "URL: $pageUrl\nEsito: scartato host non goldenkite (${captured.cdnHost})"
+            Log.d(TAG, lastDebug)
             return false
         }
 
@@ -269,7 +273,6 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
         if (sources.isEmpty()) {
             lastDebug = "URL: $pageUrl\nCatturato: ${captured.url}\nHost: ${captured.cdnHost}\nWebView diag: ${captured.diag}\nPlaylist FAIL: ${playlist.diag}"
             Log.w(TAG, lastDebug)
-            showToast("VidFastTest: ${playlist.diag}")
             return false
         }
 
@@ -323,7 +326,7 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
                 emit(
                     callback = callback,
                     url = publishCombinedMaster(source.url, source.quality, itaAudio, itaSubs + extraSubs),
-                    label = "VidFastTest ${qualityLabel(source.quality)} ITA ${sync.badge}$hostTag",
+                    label = "VidFast ${qualityLabel(source.quality)} ITA ${sync.badge}$hostTag",
                     quality = source.quality,
                     type = ExtractorLinkType.M3U8,
                     referer = captured.referer,
@@ -334,7 +337,7 @@ class VidFastTestProvider : TmdbProvider("VidFastTest", "https://vidfast.vc") {
             emit(
                 callback = callback,
                 url = source.url,
-                label = "VidFastTest ${qualityLabel(source.quality)} solo video$hostTag",
+                label = "VidFast ${qualityLabel(source.quality)} solo video$hostTag",
                 quality = source.quality,
                 type = ExtractorLinkType.M3U8,
                 referer = captured.referer,

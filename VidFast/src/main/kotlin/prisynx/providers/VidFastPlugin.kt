@@ -13,12 +13,12 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class VidFastTestPlugin : Plugin() {
+class VidFastPlugin : Plugin() {
     override fun load(context: Context) {
         val appCtx = context.applicationContext ?: context
-        VidFastTestProvider.appContext = appCtx
-        VidFastTestProvider.customServer = prefs(appCtx).getString(KEY_SERVER, "")?.trim().orEmpty()
-        registerMainAPI(VidFastTestProvider())
+        VidFastProvider.appContext = appCtx
+        VidFastProvider.customServer = prefs(appCtx).getString(KEY_SERVER, "")?.trim().orEmpty()
+        registerMainAPI(VidFastProvider())
         openSettings = { ctx -> showDebugDialog(ctx) }
     }
 
@@ -37,7 +37,7 @@ class VidFastTestPlugin : Plugin() {
         }
         val input = EditText(ctx).apply {
             hint = "es. vRapid, alpha, charlie (vuoto = auto)"
-            setText(VidFastTestProvider.customServer)
+            setText(VidFastProvider.customServer)
             isSingleLine = true
         }
         val diagTitle = TextView(ctx).apply {
@@ -45,7 +45,7 @@ class VidFastTestPlugin : Plugin() {
             textSize = 13f
         }
         val text = TextView(ctx).apply {
-            text = VidFastTestProvider.lastDebug
+            text = VidFastProvider.lastDebug
             setPadding(0, pad / 2, 0, 0)
             textSize = 12f
             setTextIsSelectable(true)
@@ -57,11 +57,11 @@ class VidFastTestPlugin : Plugin() {
 
         val scroll = ScrollView(ctx).apply { addView(root) }
         AlertDialog.Builder(ctx)
-            .setTitle("VidFastTest — Impostazioni & Log")
+            .setTitle("VidFast — Impostazioni & Log")
             .setView(scroll)
             .setPositiveButton("Salva") { _, _ ->
                 val value = input.text.toString().trim()
-                VidFastTestProvider.customServer = value
+                VidFastProvider.customServer = value
                 prefs(ctx).edit().putString(KEY_SERVER, value).apply()
                 Toast.makeText(
                     ctx,
@@ -72,7 +72,7 @@ class VidFastTestPlugin : Plugin() {
             .setNegativeButton("Chiudi", null)
             .setNeutralButton("Copia log") { _, _ ->
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("VidFastTest", VidFastTestProvider.lastDebug))
+                cm?.setPrimaryClip(ClipData.newPlainText("VidFast", VidFastProvider.lastDebug))
                 Toast.makeText(ctx, "Log copiato", Toast.LENGTH_SHORT).show()
             }
             .show()

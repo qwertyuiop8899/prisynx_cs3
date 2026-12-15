@@ -5,7 +5,7 @@ android {
 version = 4
 
 cloudstream {
-    description = "VidFastTest (sperimentale): estrazione diretta vidfast.vc tramite WebView + selettore server opzionale e diagnostica."
+    description = "VidFast: estrazione diretta vidfast.vc (server goldenkite) con audio ITA VixSrc + AutoSync."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")

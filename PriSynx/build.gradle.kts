@@ -8,7 +8,7 @@ val syncHubSources = tasks.register<Sync>("syncHubSources") {
     from(rootDir) {
         include("*/src/main/kotlin/**/*.kt")
         exclude("*/src/main/kotlin/**/*Plugin.kt")
-        exclude("PriSynx/**", "PriSynxLive/**", "VavooLive/**", "VidFastTest/**", "shared/**")
+        exclude("PriSynx/**", "PriSynxLive/**", "VavooLive/**", "shared/**")
     }
     into(hubSourceDir)
 }
@@ -20,7 +20,7 @@ android {
 
 tasks.named("preBuild").configure { dependsOn(syncHubSources) }
 
-version = 54
+version = 55
 
 cloudstream {
     description = "PriSynx: tutte le sorgenti in un'unica estensione (RaiPlay, Mediaset, Real Time e KissKH inclusi), con menu TV per scegliere provider, ordine, cataloghi TMDB, TopX, anime, RaiPlay, Real Time, Mediaset & WittyTV, KissKH, servizi debrid (con attesa del download) per IlCorsaroViola."

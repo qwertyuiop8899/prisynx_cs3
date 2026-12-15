@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import prisynx.mediaset.MediasetSettings
 import prisynx.providers.KissKHSettings
+import prisynx.providers.VidFastProvider
 
 @CloudstreamPlugin
 class PriSynxPlugin : Plugin() {
@@ -14,6 +15,7 @@ class PriSynxPlugin : Plugin() {
         TmdbHomeCache.init(context)
         KissKHSettings.attach(context)
         MediasetSettings.init(context)
+        VidFastProvider.appContext = context
         registerMainAPI(PriSynxProvider())
         openSettings = { ctx -> HubSettingsDialog.show(ctx) }
     }

@@ -12,6 +12,7 @@ import prisynx.providers.AnimeWorldProvider
 import prisynx.providers.Cb01Provider
 import prisynx.providers.CorsaroViolaProvider
 import prisynx.providers.DualSyncProvider
+import prisynx.providers.VidFastProvider
 import prisynx.providers.EurostreamingProvider
 import prisynx.providers.FilmezProvider
 import prisynx.providers.GuardoserieProvider
@@ -51,6 +52,7 @@ object HubSettings {
         HubSource("onlineserietv", "OnlineSerieTV") { OnlineSerieTvProvider() },
         HubSource("movyita", "MovyITA") { MovyitaProvider() },
         HubSource("dualsync", "DualSync") { DualSyncProvider() },
+        HubSource("vidfast", "VidFast") { VidFastProvider() },
         HubSource("corsaroviola", "IlCorsaroViola") { CorsaroViolaProvider() },
         HubSource("pacc", "PaCC") { PaCCProvider() },
         HubSource("realtime", "Real Time") { RealtimeProvider() },
