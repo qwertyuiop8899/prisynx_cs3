@@ -265,26 +265,29 @@ object HubSettingsDialog {
         heading(
             ui,
             "Cataloghi in Home",
-            "Scegli quali cataloghi mostrare all'avvio. Di default restano attivi solo TopX Italia e TMDB (la ricerca resta attiva per tutto)."
+            "Scegli quali cataloghi mostrare all'avvio. Di default restano attivi TopX Italia, TMDB e Mediaset leggero (solo Programmi TV e WittyTV da 20 card; ricerca sempre attiva su tutto)."
         )
 
         val bulk = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         bulk.addView(actionRow(c, "Attiva tutti", null) {
             HubSettings.setAllHomeCatalogs(true)
+            MediasetHub.clearCache()
             refresh(ui, "home_all")
         }.apply { tag = "home_all" }, weightParams(c, right = 8))
         bulk.addView(actionRow(c, "Disattiva tutti", null) {
             HubSettings.setAllHomeCatalogs(false)
+            MediasetHub.clearCache()
             refresh(ui, "home_none")
         }.apply { tag = "home_none" }, weightParams(c, left = 8))
         ui.content.addView(bulk, rowParams(c))
 
         ui.content.addView(actionRow(
             c,
-            "Solo leggeri (TopX Italia + TMDB)",
+            "Solo leggeri (TopX Italia + TMDB + Mediaset lite)",
             "Ripristina i cataloghi consigliati per Fire TV e dispositivi con poca RAM"
         ) {
             HubSettings.applyEssentialHomePreset()
+            MediasetHub.clearCache()
             refresh(ui, "home_essential")
         }.apply { tag = "home_essential" }, rowParams(c))
 
@@ -335,7 +338,7 @@ object HubSettingsDialog {
         )
         addCatalogToggle(
             "Mediaset & WittyTV",
-            "Cataloghi Mediaset in Home (ricerca [MS] sempre attiva)",
+            "Di default solo Programmi TV e WittyTV (20 card, JSON leggero; altre righe nella scheda Mediaset)",
             get = { HubSettings.mediasetHome },
             set = { HubSettings.mediasetHome = it }
         )
@@ -677,7 +680,7 @@ object HubSettingsDialog {
     private fun mediasetTab(ui: Ui) {
         val c = ui.context
         heading(ui, "Mediaset & WittyTV",
-            "Programmi, fiction, film, clip (es. Le Iene) e dirette TV di Mediaset Infinity e WittyTV (solo Italia o tramite EasyProxy).")
+            "Programmi, fiction, film, clip (es. Le Iene) e dirette TV di Mediaset Infinity e WittyTV via JSON (solo Italia o tramite EasyProxy).")
         val banner = ramDisclaimerBanner(c)
         ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe Mediaset in home", null,
@@ -691,14 +694,24 @@ object HubSettingsDialog {
             get = { HubSettings.mediasetSearch },
             set = { HubSettings.mediasetSearch = it }
         ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Mostra canali Diretta TV", null,
+        ui.content.addView(toggleRow(c, "Riga WittyTV nella home del hub",
+            "Programmi WittyTV (Puntate Intere + Clip e Servizi) tramite API JSON ufficiale.",
+            get = { HubSettings.mediasetWitty },
+            set = {
+                HubSettings.mediasetWitty = it
+                MediasetHub.clearCache()
+                paintRamDisclaimer(banner)
+            }
+        ), rowParams(c))
+        ui.content.addView(toggleRow(c, "Mostra canali Diretta TV (ricerca & estensione)", null,
             get = { MediasetSettings.showLive },
             set = {
                 MediasetSettings.showLive = it
                 MediasetHub.clearCache()
             }
         ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Mostra Clip e Servizi nei programmi", null,
+        ui.content.addView(toggleRow(c, "Servizi, clip e rubriche nei programmi",
+            "Divide i contenuti brevi in stagioni separate (Servizi, Interviste, Clip, Rubriche). Speciali e LIS restano sempre disponibili.",
             get = { MediasetSettings.showClips },
             set = { MediasetSettings.showClips = it }
         ), rowParams(c))
@@ -707,7 +720,7 @@ object HubSettingsDialog {
             get = { MediasetSettings.unlimitedClips },
             set = { MediasetSettings.unlimitedClips = it }
         ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Includi programmi WittyTV", null,
+        ui.content.addView(toggleRow(c, "Includi WittyTV nella ricerca", null,
             get = { MediasetSettings.showWitty },
             set = {
                 MediasetSettings.showWitty = it
@@ -730,15 +743,19 @@ object HubSettingsDialog {
             mediasetTokenDialog(ui)
         }, rowParams(c))
 
-        heading(ui, "Righe Mediaset in home",
-            if (HubSettings.mediasetHome) "Scegli quali righe mostrare nella home."
+        heading(ui, "Righe Mediaset in home (max 20 card ciascuna)",
+            if (HubSettings.mediasetHome) "Di default restano attive solo Programmi TV e WittyTV per risparmiare RAM."
             else "Disattivate: \"Righe Mediaset in home\" sopra è OFF (le singole spunte restano salvate se lo riattivi).")
-        asyncList(ui,
-            load = { runBlocking { MediasetHub.rows() }.map { MediasetHub.key(it) to it.name } },
-            isOn = { HubSettings.isMediasetRowEnabled(it) },
-            setOn = { key, on -> HubSettings.setMediasetRowEnabled(key, on) },
-            empty = "Mediaset non raggiungibile (serve connessione italiana o EasyProxy)."
-        )
+        HubSettings.MEDIASET_ROW_OPTIONS.forEach { (key, label) ->
+            ui.content.addView(toggleRow(c, label, null,
+                get = { HubSettings.isMediasetRowEnabled(key) },
+                set = {
+                    HubSettings.setMediasetRowEnabled(key, it)
+                    MediasetHub.clearCache()
+                    paintRamDisclaimer(banner)
+                }
+            ), rowParams(c))
+        }
         ui.content.addView(actionRow(c, "Ricarica righe Mediaset", null) {
             MediasetHub.clearCache()
             refresh(ui)
@@ -1409,11 +1426,11 @@ object HubSettingsDialog {
         val warn = extras.isNotEmpty()
         view.text = if (warn) {
             "⚠ Attenzione dispositivi con poca RAM (Fire TV / Android TV)\n" +
-                "Hai attivato cataloghi extra (${extras.joinToString(", ")}) oltre a TopX Italia e TMDB. " +
+                "Hai attivato cataloghi extra (${extras.joinToString(", ")}) oltre a TopX Italia, TMDB e Mediaset lite. " +
                 "Caricare tanti cataloghi insieme all'avvio può causare crash o blocchi su Fire TV e dispositivi con poca RAM."
         } else {
-            "ℹ Profilo leggero attivo (solo TopX Italia e TMDB). " +
-                "Se aggiungi altri cataloghi oltre a TopX e TMDB, l'app potrebbe crashare all'avvio su dispositivi con poca RAM (Fire TV e altro)."
+            "ℹ Profilo leggero attivo (TopX Italia, TMDB e Mediaset solo Programmi TV/WittyTV a 20 card). " +
+                "Se aggiungi altri cataloghi o righe extra, l'app potrebbe crashare all'avvio su dispositivi con poca RAM (Fire TV e altro)."
         }
         view.setTextColor(if (warn) 0xFFFDE68A.toInt() else SUB)
         view.background = GradientDrawable().apply {

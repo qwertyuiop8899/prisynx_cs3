@@ -95,8 +95,8 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             .map { HomePageList("Real Time · ${it.name}", it.list) }
 
     private suspend fun mediasetRows(): List<HomePageList> =
-        MediasetHub.visibleRows(MediasetHub.rows())
-            .map { HomePageList("Mediaset · ${it.name}", it.list) }
+        MediasetHub.homeRows()
+            .map { HomePageList("Mediaset · ${it.name}", it.list, it.isHorizontalImages) }
 
     // ------------------------------------------------------------ Anime (Kitsu)
 
@@ -377,7 +377,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         const val SOURCE_TIMEOUT_MS = 60_000L
         const val RAI_TIMEOUT_MS = 20_000L
         const val REALTIME_TIMEOUT_MS = 20_000L
-        const val MEDIASET_TIMEOUT_MS = 20_000L
+        const val MEDIASET_TIMEOUT_MS = 25_000L
         const val KISSKH_TIMEOUT_MS = 20_000L
     }
 }

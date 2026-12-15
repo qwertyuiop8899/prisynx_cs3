@@ -100,6 +100,13 @@ object HubSettings {
             kisskhHome = false
             kitsuHome = false
         }
+        // Re-enable lightweight Mediaset Home (Programmi TV + WittyTV only, 20 cards max each).
+        if (!bool("mediaset_lite_v54", false)) {
+            setBool("mediaset_lite_v54", true)
+            mediasetHome = true
+            mediasetWitty = true
+            clearMediasetRowOverrides()
+        }
         // Keep only the 6 core Italian TopX platforms active by default (Top X Italia,
         // Netflix, Apple TV+, NOW, Prime Video, Disney+) so the homepage loads fast and light.
         if (!bool("topx_default_v51", false)) {
@@ -254,16 +261,51 @@ object HubSettings {
 
     // ------------------------------------------------------------ Mediaset
 
+    private val DEFAULT_MEDIASET_ROWS = setOf("programmi_tv", "wittytv")
+
+    val MEDIASET_ROW_OPTIONS: List<Pair<String, String>> = listOf(
+        "programmi_tv" to "Programmi TV",
+        "wittytv" to "WittyTV",
+        "dirette_tv" to "Dirette TV",
+        "fiction_e_serie_tv" to "Fiction e Serie TV",
+        "cinema" to "Cinema",
+        "documentari" to "Documentari",
+        "kids" to "Kids"
+    )
+
     var mediasetHome: Boolean
-        get() = bool("mediaset_home", false)
+        get() = bool("mediaset_home", true)
         set(value) = setBool("mediaset_home", value)
 
     var mediasetSearch: Boolean
         get() = bool("mediaset_search", true)
         set(value) = setBool("mediaset_search", value)
 
-    fun isMediasetRowEnabled(key: String) = bool("mediaset_row_$key", true)
+    var mediasetWitty: Boolean
+        get() = bool("mediaset_witty", true)
+        set(value) = setBool("mediaset_witty", value)
+
+    fun isMediasetRowEnabled(key: String) = bool("mediaset_row_$key", key in DEFAULT_MEDIASET_ROWS)
     fun setMediasetRowEnabled(key: String, on: Boolean) = setBool("mediaset_row_$key", on)
+
+    fun enabledMediasetKeys(): Set<String> = MEDIASET_ROW_OPTIONS.mapNotNull { (key, _) ->
+        when {
+            key == "wittytv" && !mediasetWitty -> null
+            !isMediasetRowEnabled(key) -> null
+            else -> key
+        }
+    }.toSet()
+
+    fun hasHeavyMediasetRows(): Boolean =
+        mediasetHome && enabledMediasetKeys().any { it !in DEFAULT_MEDIASET_ROWS }
+
+    private fun clearMediasetRowOverrides() {
+        val editor = prefs?.edit() ?: return
+        prefs?.all?.keys
+            ?.filter { it.startsWith("mediaset_row_") }
+            ?.forEach { editor.remove(it) }
+        editor.apply()
+    }
 
     // ------------------------------------------------------------ KissKH
 
@@ -337,12 +379,12 @@ object HubSettings {
         if (kitsuHome) add("Anime (Kitsu)")
         if (raiHome) add("RaiPlay")
         if (realtimeHome) add("Real Time")
-        if (mediasetHome) add("Mediaset")
+        if (hasHeavyMediasetRows()) add("Mediaset (extra)")
         if (kisskhHome) add("KissKH")
     }
 
     fun hasExtraHomeCatalogs(): Boolean =
-        topxMondo || kitsuHome || raiHome || realtimeHome || mediasetHome || kisskhHome
+        topxMondo || kitsuHome || raiHome || realtimeHome || hasHeavyMediasetRows() || kisskhHome
 
     fun isHomeGroupEnabled(id: String): Boolean = when (id) {
         "topx" -> topxEnabled
@@ -350,7 +392,7 @@ object HubSettings {
         "kitsu" -> kitsuHome
         "rai" -> raiHome
         "realtime" -> realtimeHome
-        "mediaset" -> mediasetHome
+        "mediaset" -> mediasetHome && enabledMediasetKeys().isNotEmpty()
         "kisskh" -> kisskhHome
         else -> false
     }
@@ -364,6 +406,8 @@ object HubSettings {
         raiHome = on
         realtimeHome = on
         mediasetHome = on
+        mediasetWitty = on
+        MEDIASET_ROW_OPTIONS.forEach { setMediasetRowEnabled(it.first, on) }
         kisskhHome = on
     }
 
@@ -376,7 +420,9 @@ object HubSettings {
         kitsuHome = false
         raiHome = false
         realtimeHome = false
-        mediasetHome = false
+        mediasetHome = true
+        mediasetWitty = true
+        clearMediasetRowOverrides()
         kisskhHome = false
     }
 
