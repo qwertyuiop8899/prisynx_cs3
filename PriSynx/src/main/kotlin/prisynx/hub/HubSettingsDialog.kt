@@ -27,7 +27,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.runBlocking
@@ -266,7 +265,7 @@ object HubSettingsDialog {
         heading(
             ui,
             "Cataloghi in Home",
-            "Scegli quali cataloghi mostrare all'avvio. Di default restano attivi TopX Italia, TMDB e Mediaset leggero (solo Programmi TV e WittyTV da 20 card; ricerca sempre attiva su tutto)."
+            "Scegli quali cataloghi mostrare all'avvio. Di default restano attivi TopX Italia, TMDB e Mediaset completo (tutte le righe e WittyTV; ricerca sempre attiva su tutto)."
         )
 
         val bulk = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
@@ -284,7 +283,7 @@ object HubSettingsDialog {
 
         ui.content.addView(actionRow(
             c,
-            "Solo leggeri (TopX Italia + TMDB + Mediaset lite)",
+            "Solo principali (TopX Italia + TMDB + Mediaset completo)",
             "Ripristina i cataloghi consigliati per Fire TV e dispositivi con poca RAM"
         ) {
             HubSettings.applyEssentialHomePreset()
@@ -339,7 +338,7 @@ object HubSettingsDialog {
         )
         addCatalogToggle(
             "Mediaset & WittyTV",
-            "Di default solo Programmi TV e WittyTV (20 card, JSON leggero; altre righe nella scheda Mediaset)",
+            "Di default tutte le righe Mediaset e WittyTV (20 card in home, il resto scorrendo)",
             get = { HubSettings.mediasetHome },
             set = { HubSettings.mediasetHome = it }
         )
@@ -676,126 +675,64 @@ object HubSettingsDialog {
         }, rowParams(c))
     }
 
-    // ------------------------------------------------------------ Mediaset
+    // ------------------------------------------------------------ Mediaset Infinity
 
     private fun mediasetTab(ui: Ui) {
         val c = ui.context
-        heading(ui, "Mediaset & WittyTV",
-            "Programmi, fiction, film, clip (es. Le Iene) e dirette TV di Mediaset Infinity e WittyTV via JSON (solo Italia o tramite EasyProxy).")
-        val banner = ramDisclaimerBanner(c)
-        ui.content.addView(banner, rowParams(c))
+        heading(ui, "Mediaset Infinity & WittyTV",
+            "Film, serie TV, programmi, WittyTV e canali in diretta dentro PriSynx " +
+                "(VOD Widevine e live senza DRM, solo Italia).")
         ui.content.addView(toggleRow(c, "Righe Mediaset in home", null,
             get = { HubSettings.mediasetHome },
-            set = {
-                HubSettings.mediasetHome = it
-                paintRamDisclaimer(banner)
-            }
+            set = { HubSettings.mediasetHome = it }
         ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Risultati Mediaset nella ricerca ([MS])", null,
+        ui.content.addView(toggleRow(c, "Risultati Mediaset nella ricerca", null,
             get = { HubSettings.mediasetSearch },
             set = { HubSettings.mediasetSearch = it }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Riga WittyTV nella home del hub",
-            "Programmi WittyTV (Puntate Intere + Clip e Servizi) tramite API JSON ufficiale.",
+            "Aggiunge WittyTV (schede programmi, Puntate Intere e Clip e Servizi) " +
+                "usando l'API JSON ufficiale. Attiva di default.",
             get = { HubSettings.mediasetWitty },
             set = {
                 HubSettings.mediasetWitty = it
                 MediasetHub.clearCache()
-                paintRamDisclaimer(banner)
-            }
-        ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Mostra canali Diretta TV (ricerca & estensione)", null,
-            get = { MediasetSettings.showLive },
-            set = {
-                MediasetSettings.showLive = it
-                MediasetHub.clearCache()
             }
         ), rowParams(c))
         ui.content.addView(toggleRow(c, "Servizi, clip e rubriche nei programmi",
-            "Divide i contenuti brevi in stagioni separate (Servizi, Interviste, Clip, Rubriche). Speciali e LIS restano sempre disponibili.",
+            "Divide i contenuti brevi in stagioni separate nelle schede (es. TG5 e Le Iene). " +
+                "Speciali e LIS restano sempre disponibili.",
             get = { MediasetSettings.showClips },
             set = { MediasetSettings.showClips = it }
         ), rowParams(c))
-        val clipSteps = intArrayOf(100, 250, 500, 1000, 2000, 5000, 0)
-        fun clipLabel(v: Int): String = if (v <= 0) "TUTTI" else v.toString()
-        val sliderContainer = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 12))
-            background = rowBackground(c)
-            visibility = if (MediasetSettings.unlimitedClips) View.VISIBLE else View.GONE
-        }
-        val sliderTitle = TextView(c).apply {
-            text = "Limite massimo Clip e Servizi: ${clipLabel(MediasetSettings.maxClips)}"
-            setTextColor(TEXT)
-            textSize = 14f
-        }
-        val sliderSub = TextView(c).apply {
-            text = "Trascina o usa frecce ◀ ▶ per scegliere (100 – 5000 – TUTTI)"
-            setTextColor(SUB)
-            textSize = 12f
-            setPadding(0, dp(c, 2), 0, dp(c, 6))
-        }
-        val seekBar = SeekBar(c).apply {
-            max = clipSteps.lastIndex
-            val curIdx = clipSteps.indexOf(MediasetSettings.maxClips).let { if (it >= 0) it else clipSteps.lastIndex }
-            progress = curIdx
-            isFocusable = true
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, pos: Int, fromUser: Boolean) {
-                    val v = clipSteps[pos.coerceIn(0, clipSteps.lastIndex)]
-                    MediasetSettings.maxClips = v
-                    sliderTitle.text = "Limite massimo Clip e Servizi: ${clipLabel(v)}"
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
-        sliderContainer.addView(sliderTitle)
-        sliderContainer.addView(sliderSub)
-        sliderContainer.addView(seekBar)
-
-        ui.content.addView(toggleRow(c, "Tutte le Clip e Servizi (senza limite)",
-            "OFF = ultime 100 clip (veloce, consigliato) · ON = usa barra qui sotto (default TUTTI)",
-            get = { MediasetSettings.unlimitedClips },
-            set = {
-                MediasetSettings.unlimitedClips = it
-                sliderContainer.visibility = if (it) View.VISIBLE else View.GONE
-            }
-        ), rowParams(c))
-        ui.content.addView(sliderContainer, rowParams(c))
-        ui.content.addView(toggleRow(c, "Includi WittyTV nella ricerca", null,
-            get = { MediasetSettings.showWitty },
-            set = {
-                MediasetSettings.showWitty = it
-                MediasetHub.clearCache()
-            }
-        ), rowParams(c))
 
         heading(ui, "Account Mediaset (opzionale)",
-            "Con un account collegato puoi riprodurre anche eventuali contenuti del tuo profilo (SVOD). I contenuti gratuiti funzionano anche senza login.")
-        ui.content.addView(actionRow(c, "Accedi con QR (consigliato)",
-            "TV: inquadra il QR col telefono. Mobile: apri la pagina e inserisci il codice."
+            "Senza login funzionano i contenuti gratuiti (AVOD), WittyTV e le dirette. " +
+                "Il QR collega solo il tuo account Mediaset (non è un abbonamento) e serve " +
+                "per i contenuti in abbonamento (SVOD), riproducibili solo se l'account ha " +
+                "un piano attivo.")
+        ui.content.addView(actionRow(c, "Accedi con QR (solo per SVOD)",
+            "Facoltativo: inquadra il QR da TV o inserisci il codice da mobile. " +
+                "Non serve per AVOD, WittyTV e dirette."
         ) {
             mediasetQrDialog(ui)
         }, rowParams(c))
-        val msToken = MediasetSettings.token
+        val token = MediasetSettings.token
         ui.content.addView(actionRow(c, "Token account manuale",
-            if (msToken.isBlank()) "Non impostato: usa sessione anonima gratuita"
-            else "Impostato: usa il tuo profilo Mediaset"
+            if (token.isBlank()) "Non impostato: AVOD, WittyTV e dirette funzionano comunque"
+            else "Impostato: prova i contenuti SVOD (servono i diritti dell'account)"
         ) {
             mediasetTokenDialog(ui)
         }, rowParams(c))
 
-        heading(ui, "Righe Mediaset in home (max 20 card ciascuna)",
-            if (HubSettings.mediasetHome) "Di default restano attive solo Programmi TV e WittyTV per risparmiare RAM."
-            else "Disattivate: \"Righe Mediaset in home\" sopra è OFF (le singole spunte restano salvate se lo riattivi).")
+        heading(ui, "Righe Mediaset",
+            "Di default sono attive tutte le righe (WittyTV compreso).")
         HubSettings.MEDIASET_ROW_OPTIONS.forEach { (key, label) ->
             ui.content.addView(toggleRow(c, label, null,
                 get = { HubSettings.isMediasetRowEnabled(key) },
                 set = {
                     HubSettings.setMediasetRowEnabled(key, it)
                     MediasetHub.clearCache()
-                    paintRamDisclaimer(banner)
                 }
             ), rowParams(c))
         }
@@ -803,51 +740,6 @@ object HubSettingsDialog {
             MediasetHub.clearCache()
             refresh(ui)
         }, rowParams(c))
-
-        heading(ui, "EasyProxy (opzionale)",
-            "Solo se guardi dall'estero o su box senza Widevine: lascia vuoto per usare il Widevine nativo di Android.")
-        val proxyUrl = MediasetSettings.easyProxyUrl
-        ui.content.addView(actionRow(c, "EasyProxy URL",
-            if (proxyUrl.isBlank()) "Non impostato (Widevine nativo)" else shorten(proxyUrl)) {
-            editMediasetProxy(ui, isPassword = false)
-        }, rowParams(c))
-        val hasPw = MediasetSettings.easyProxyPassword.isNotBlank()
-        ui.content.addView(actionRow(c, "EasyProxy Password",
-            if (hasPw) "Salvata" else "Nessuna") {
-            editMediasetProxy(ui, isPassword = true)
-        }, rowParams(c))
-    }
-
-    private fun editMediasetProxy(ui: Ui, isPassword: Boolean) {
-        val c = ui.context
-        val input = EditText(c).apply {
-            setText(if (isPassword) MediasetSettings.easyProxyPassword else MediasetSettings.easyProxyUrl)
-            hint = if (isPassword) "api_password EasyProxy" else "https://esempio-easyproxy.hf.space"
-            setSingleLine(true)
-            inputType = if (isPassword) {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            }
-            setSelectAllOnFocus(true)
-        }
-        val box = FrameLayout(c).apply {
-            setPadding(dp(c, 20), dp(c, 8), dp(c, 20), 0)
-            addView(input)
-        }
-        AlertDialog.Builder(c)
-            .setTitle(if (isPassword) "EasyProxy Password" else "EasyProxy URL")
-            .setView(box)
-            .setPositiveButton("Salva") { _, _ ->
-                if (isPassword) {
-                    MediasetSettings.easyProxyPassword = input.text.toString()
-                } else {
-                    MediasetSettings.easyProxyUrl = input.text.toString()
-                }
-                refresh(ui)
-            }
-            .setNegativeButton("Annulla", null)
-            .show()
     }
 
     private fun mediasetQrDialog(ui: Ui) {
@@ -889,13 +781,17 @@ object HubSettingsDialog {
         fun openPage() {
             val p = pinRef.get()
             if (p.isNullOrBlank()) {
-                toast(c, "Codice non ancora pronto")
+                Toast.makeText(c, "Codice non ancora pronto", Toast.LENGTH_SHORT).show()
                 return
             }
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(MediasetAuth.activationUrl(p)))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(MediasetAuth.activationUrl(p))
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { c.startActivity(intent) }
-                .onFailure { toast(c, "Impossibile aprire il browser") }
+                .onFailure {
+                    Toast.makeText(c, "Impossibile aprire il browser", Toast.LENGTH_SHORT).show()
+                }
         }
 
         var dialogRef: AlertDialog? = null
@@ -912,7 +808,7 @@ object HubSettingsDialog {
                     MediasetSettings.sid = session.sid
                     MediasetHub.clearCache()
                     ui.main.post {
-                        toast(c, "Account Mediaset collegato")
+                        Toast.makeText(c, "Account Mediaset collegato", Toast.LENGTH_SHORT).show()
                         dialogRef?.dismiss()
                         refresh(ui)
                     }
@@ -946,7 +842,7 @@ object HubSettingsDialog {
             val action = runBlocking { MediasetAuth.createAction() }
             if (action == null) {
                 ui.main.post {
-                    toast(c, "Codice QR non disponibile, riprova")
+                    Toast.makeText(c, "Codice QR non disponibile, riprova", Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 }
                 return@Thread
@@ -973,7 +869,8 @@ object HubSettingsDialog {
                     ttlEpochSeconds = action.ttlEpochSeconds,
                     shouldStop = { cancelled.get() }
                 ) { _ ->
-                    val remaining = ((deadlineRef.get() - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+                    val remaining = ((deadlineRef.get() - System.currentTimeMillis()) / 1000)
+                        .coerceAtLeast(0)
                     val message = if (remaining > 0) {
                         "In attesa… Tempo rimasto: ${remaining / 60}:" +
                             (remaining % 60).toString().padStart(2, '0')
@@ -986,22 +883,31 @@ object HubSettingsDialog {
             if (cancelled.get()) return@Thread
             when (result) {
                 is MediasetAuth.WaitResult.Success -> {
-                    MediasetSettings.token = result.session.beToken
-                    MediasetSettings.sid = result.session.sid
+                    val session = result.session
+                    MediasetSettings.token = session.beToken
+                    MediasetSettings.sid = session.sid
                     MediasetHub.clearCache()
                     ui.main.post {
-                        toast(c, "Account Mediaset collegato")
+                        Toast.makeText(c, "Account Mediaset collegato", Toast.LENGTH_SHORT).show()
                         dialog.dismiss()
                         refresh(ui)
                     }
                 }
-                MediasetAuth.WaitResult.ExchangeFailed -> ui.main.post {
-                    Toast.makeText(c, "Accesso ricevuto ma token non ottenuto, riprova", Toast.LENGTH_LONG).show()
-                    dialog.dismiss()
+                MediasetAuth.WaitResult.ExchangeFailed -> {
+                    ui.main.post {
+                        Toast.makeText(
+                            c,
+                            "Accesso ricevuto ma token non ottenuto, riprova",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        dialog.dismiss()
+                    }
                 }
-                MediasetAuth.WaitResult.Timeout -> ui.main.post {
-                    toast(c, "Codice scaduto, riprova")
-                    dialog.dismiss()
+                MediasetAuth.WaitResult.Timeout -> {
+                    ui.main.post {
+                        Toast.makeText(c, "Codice scaduto, riprova", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    }
                 }
             }
         }.start()
@@ -1012,7 +918,8 @@ object HubSettingsDialog {
         val input = EditText(c).apply {
             setText(MediasetSettings.token)
             hint = "Incolla qui il beToken"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             setSingleLine(false)
             minLines = 3
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -1469,10 +1376,10 @@ object HubSettingsDialog {
         val warn = extras.isNotEmpty()
         view.text = if (warn) {
             "⚠ Attenzione dispositivi con poca RAM (Fire TV / Android TV)\n" +
-                "Hai attivato cataloghi extra (${extras.joinToString(", ")}) oltre a TopX Italia, TMDB e Mediaset lite. " +
+                "Hai attivato cataloghi extra (${extras.joinToString(", ")}) oltre a TopX Italia, TMDB e Mediaset completo. " +
                 "Caricare tanti cataloghi insieme all'avvio può causare crash o blocchi su Fire TV e dispositivi con poca RAM."
         } else {
-            "ℹ Profilo leggero attivo (TopX Italia, TMDB e Mediaset solo Programmi TV/WittyTV a 20 card). " +
+            "ℹ Profilo consigliato attivo (TopX Italia, TMDB e Mediaset completo con WittyTV). " +
                 "Se aggiungi altri cataloghi o righe extra, l'app potrebbe crashare all'avvio su dispositivi con poca RAM (Fire TV e altro)."
         }
         view.setTextColor(if (warn) 0xFFFDE68A.toInt() else SUB)

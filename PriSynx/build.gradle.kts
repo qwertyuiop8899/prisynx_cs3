@@ -20,10 +20,10 @@ android {
 
 tasks.named("preBuild").configure { dependsOn(syncHubSources) }
 
-version = 55
+version = 62
 
 cloudstream {
-    description = "PriSynx: tutte le sorgenti in un'unica estensione (RaiPlay, Mediaset, Real Time e KissKH inclusi), con menu TV per scegliere provider, ordine, cataloghi TMDB, TopX, anime, RaiPlay, Real Time, Mediaset & WittyTV, KissKH, servizi debrid (con attesa del download) per IlCorsaroViola."
+    description = "PriSynx: tutte le sorgenti in un'unica estensione (RaiPlay, Real Time e Mediaset Infinity inclusi), con menu TV per scegliere provider, ordine, cataloghi TMDB, TopX, anime, RaiPlay, Real Time, Mediaset, KissKH, servizi debrid (con attesa del download) per IlCorsaroViola."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Movie", "TvSeries", "Anime", "AsianDrama", "Live")

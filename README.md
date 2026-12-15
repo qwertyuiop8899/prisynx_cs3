@@ -4,7 +4,7 @@ Suite di plugin per **Nuvio** e **NuvioTV** per lo streaming in lingua italiana 
 
 ---
 
-## 📺 Provider Disponibili (14 Sorgenti)
+## 📺 Provider Disponibili (18 Sorgenti)
 
 | Icona | Provider | Contenuti | Risoluzione & Formato | Audio / Sottotitoli | Note & Caratteristiche |
 | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -19,6 +19,7 @@ Suite di plugin per **Nuvio** e **NuvioTV** per lo streaming in lingua italiana 
 | 🎨 | **Toonitalia** | Cartoni & Serie TV | 1080p / 720p · HLS / MP4 | 🇮🇹 Audio ITA + Sub-ITA | Cartoni animati, serie vintage e anime (VOE, Uqload) |
 | 🍰 | **Real Time** | Canale TV / Reality | 1080p · HLS | 🇮🇹 Audio ITA | Programmi Discovery Italia ufficiali (solo stagioni online) |
 | 🏛️ | **RaiPlay** | Fiction, Film & Doc | 1080p · HLS | 🇮🇹 Audio ITA | Catalogo RaiPlay ufficiale in alta definizione (DRM-free) |
+| 📺 | **Mediaset Infinity** | Film, Serie TV & Live | 1080p · DASH | 🇮🇹 Audio ITA | Catalogo ufficiale Mediaset Infinity: VOD Widevine e canali in diretta senza DRM (solo Italia) |
 | 🏟️ | **PriSynx Live** | TV + sport live | HLS / DASH | 🌍 | Addon separato (Vavoo non è più dentro PriSynx): TV Vavoo (nazioni selezionabili, EPG Italia) + eventi sportivi live **SportzX** (F1, MotoGP, calcio UEFA, NBA, NHL, UFC...) + **Partite.cc** (in diretta ora, campionati a scelta – default Serie A –, canali TV a scelta – default tutti gli italiani; nessun login). Locandine verticali con loghi squadre/canali; campionati e canali senza login. ClearKey DASH decifrato dal player, pagine embed WASM escluse. Impostazioni: nazioni, sport, solo live, canali DRM, sezioni/campionati/canali Partite.cc |
 | 🌸 | **AnimeWorld** | Anime | 1080p / 720p · MP4 | 🇮🇹 Doppiato + 🇯🇵 SUB-ITA | Link MP4 diretti veloci con mapping automatico |
 | 🦊 | **AnimeSaturn** | Anime | 1080p / 720p · HLS / MP4 | 🇮🇹 Doppiato + 🇯🇵 SUB-ITA | StreamPeaker HLS/MP4 con mapping automatico |
@@ -108,30 +109,31 @@ In CloudStream: **Impostazioni → Estensioni → Aggiungi repository** e incoll
 
 | Repository | URL | Cosa contiene |
 | :--- | :--- | :--- |
-| 🧩 **PriSynx Center** (consigliato) | `https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/main/center.json` | L'estensione **PriSynx** con tutti i provider, **RaiPlay** e **KissKH integrati**, più il menu ⚙️ per TV; RaiPlay e KissKH sono installabili anche da soli |
+| 🧩 **PriSynx Center** (consigliato) | `https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/main/center.json` | L'estensione **PriSynx** con tutti i provider, **RaiPlay**, **Real Time**, **Mediaset Infinity** e **KissKH integrati**, più il menu ⚙️ per TV; RaiPlay, Real Time, Mediaset e KissKH sono installabili anche da soli |
 | 🔌 **Provider singoli** | `https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/main/singoli.json` | Un'estensione per provider, attivabili/aggiornabili una per una (niente menu) |
 | 🔒 **PriSync** | `https://raw.githubusercontent.com/qwertyuiop8899/prisynx_cs3/main/prisync.json` | Solo il backup/ripristino della configurazione di CloudStream ([guida](PriSync/README.md)) |
 
 Il vecchio URL `.../main/main.json` resta valido e mostra tutte le estensioni insieme.
 Non installare insieme PriSynx e i provider singoli: avresti i link doppi.
 
-Provider singoli disponibili: `Altadefinizione`, `AnimeSaturn`, `AnimeUnity`, `AnimeWorld`, `CB01`, `IlCorsaroViola`, `DualSync`, `Eurostreaming`, `Filmez`, `Guardoserie`, `KissKH`, `MovyITA`, `OnlineSerieTV`, `PaCC`, `RaiPlay`, `RealTime`, `Toonitalia`, `VidxGo`, `VixSrc`.
+Provider singoli disponibili: `Altadefinizione`, `AnimeSaturn`, `AnimeUnity`, `AnimeWorld`, `CB01`, `IlCorsaroViola`, `DualSync`, `Eurostreaming`, `Filmez`, `Guardoserie`, `KissKH`, `Mediaset`, `MovyITA`, `OnlineSerieTV`, `PaCC`, `RaiPlay`, `RealTime`, `Toonitalia`, `VidxGo`, `VixSrc`.
 
 **KissKH** include un catalogo nativo (drama e film coreani, giapponesi e thailandesi, più anime) e apre schede/episodi usando gli ID KissKH: non serve un ID TMDB/IMDb per navigare il catalogo.
 
 ### 🧩 PriSynx (hub con menu)
 
-L'estensione **PriSynx** raccoglie in un'unica sorgente tutti i provider, **RaiPlay** e **KissKH**: al click su un titolo TMDB interroga in parallelo le sorgenti attive e invia i link nell'ordine scelto; le righe e i risultati RaiPlay (film, serie, documentari, dirette) si aprono e si riproducono direttamente dal catalogo Rai, le righe e i risultati Real Time/NOVE/DMAX/Food Network si aprono dal catalogo Discovery, mentre KissKH usa il proprio catalogo nativo (drama e film asiatici).
+L'estensione **PriSynx** raccoglie in un'unica sorgente tutti i provider, **RaiPlay** e **KissKH**: al click su un titolo TMDB interroga in parallelo le sorgenti attive e invia i link nell'ordine scelto; le righe e i risultati RaiPlay (film, serie, documentari, dirette) si aprono e si riproducono direttamente dal catalogo Rai, le righe e i risultati Real Time/NOVE/DMAX/Food Network si aprono dal catalogo Discovery, le righe e i risultati Mediaset Infinity (film, serie, programmi e canali in diretta) si aprono dal catalogo Mediaset, mentre KissKH usa il proprio catalogo nativo (drama e film asiatici).
 Dal pulsante ⚙️ dell'estensione (*Impostazioni → Estensioni → PriSynx*) si apre il menu a schermo intero, pensato per il telecomando (frecce + OK, *Indietro* per chiudere; ogni modifica è salvata subito, ricarica la home per vederla):
 
 | Scheda | Cosa si può fare |
 | :--- | :--- |
 | **Provider** | OK su una riga = ON/OFF; ▲/▼ a destra per l'ordine dei link; *Attiva tutti* / *Disattiva tutti* |
-| **Home** | Ordine delle sezioni (TopX, TMDB, Anime Kitsu, RaiPlay, Real Time, KissKH) e righe TMDB: Tendenze, Film/Serie popolari, Film/Serie più votati (attive di default), Al cinema, In arrivo, Serie in onda |
+| **Home** | Ordine delle sezioni (TopX, TMDB, Anime Kitsu, RaiPlay, Real Time, Mediaset, KissKH) e righe TMDB: Tendenze, Film/Serie popolari, Film/Serie più votati (attive di default), Al cinema, In arrivo, Serie in onda |
 | **TopX** | Mostrare/nascondere TopX, **stile Portrait o Landscape** (copertine fresh verticali o orizzontali, con un manifest per stile), cambiare/ripristinare l'URL del manifest dello stile attivo, mostrare/nascondere i singoli cataloghi e **ordinarli** con ▲ ▼ |
 | **Anime** | Anime dal catalogo **Kitsu** (righe in home: tendenza, in corso, più popolari, più votati; risultati nella ricerca) e opzione per nascondere gli anime giapponesi da TMDB |
 | **RaiPlay** | Righe RaiPlay in home e risultati RaiPlay nella ricerca (ON/OFF), scelta delle singole righe RaiPlay |
 | **Real Time** | Righe Real Time/NOVE/DMAX/Food Network in home e risultati Real Time nella ricerca (ON/OFF), scelta dei singoli canali, ricarica delle righe |
+| **Mediaset** | Righe Mediaset Infinity in home e risultati Mediaset nella ricerca (ON/OFF), riga **WittyTV** nella home del hub (attiva di default), accesso con QR/codice per sbloccare i contenuti in abbonamento, token manuale di riserva, scelta delle singole righe/canali, ricarica delle righe |
 | **KissKH** | Righe KissKH in home e risultati KissKH nella ricerca (ON/OFF), scelta dei cataloghi (drama/film coreani, giapponesi, thailandesi, anime) e impostazioni KissKH (URL, chiave DeepL, lingua di traduzione, filtro adulti) |
 | **Debrid** | Sblocco dei magnet di **IlCorsaroViola** in link diretti con **Real-Debrid**, **AllDebrid** o **TorBox**: scelta del servizio, chiave API (con verifica dell'account), ON/OFF e **attesa massima** del download (0/20/40/60/90/120 s) |
 | **Altro** | **Sincronizzazione Cloud E2EE (PriSynx Vault)** con PIN a 6 cifre, numero massimo di torrent IlCorsaroViola, **Movy/DualSync: solo link sincronizzati**, ripristino impostazioni |
@@ -139,6 +141,8 @@ Dal pulsante ⚙️ dell'estensione (*Impostazioni → Estensioni → PriSynx*) 
 **KissKH nel hub**: le righe native compaiono in home (se attive) e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da KissKH. La voce *Provider* include KissKH come sorgente per i titoli TMDB: si può disattivare o spostare nell'ordine come le altre.
 
 **Real Time nel hub**: le righe native di Real Time, NOVE, DMAX e Food Network compaiono in home (se attive, solo da Italia) e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da Discovery. La voce *Provider* include Real Time come sorgente per i titoli TMDB: si può disattivare o spostare nell'ordine come le altre.
+
+**Mediaset Infinity nel hub**: le righe native (**Dirette TV**, **Programmi TV**, **Fiction e Serie TV**, **Cinema**, **Documentari**, **Kids**, più la riga **WittyTV**, tutte attive di default) compaiono in home e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da Mediaset. Le righe ricostruiscono dal feed JSON le stesse sezioni, lo stesso ordine e la stessa composizione delle pagine ufficiali/estensione di qwerty (serie + ultime puntate/film; nella riga Documentari le puntate delle serie sono raggruppate nelle schede serie, mentre restano schede film solo i documentari standalone), senza effettuare scraping HTML: l'intero indice del catalogo (1223 serie online, equivalente a `sitemapSeries`) viene caricato dal feed e usato anche nella ricerca. I contenuti sono ordinati prima per rilevanza editoriale (In Onda, Prima Serata, Top) e poi per data di pubblicazione, e includono solo episodi/film completi (i promo/anticipazioni vengono esclusi). Le schede serie usano il feed ThePlatform: stagioni con anno, **Speciali**, **LIS**, **Servizi**, **Clip**, **Interviste** e **Rubriche** in stagioni separate (clip/servizi disattivabili dalla scheda Mediaset; Speciali e LIS restano sempre disponibili), ordine cronologico per fiction/kids e dal più recente per i programmi. Nella home del hub le righe Mediaset arrivano già complete, come nell'estensione Mediaset singola: non c'è più un limite fisso di 20 card e lo scorrimento orizzontale raggiunge tutto il catalogo senza dipendere dall'espansione a pagine di CloudStream (che nell'interfaccia TV non è affidabile). La home dichiara comunque in `mainPage` una voce iniziale (necessaria perché CloudStream avvii il caricamento) e i nomi delle righe note in anticipo, così CloudStream non richiede tutte le righe insieme; le righe con nomi dinamici non vengono espanse. La scheda **TG5** raccoglie quindi puntate, Speciali, LIS e Servizi senza una riga dedicata. La riga **WittyTV** (attiva di default nel hub e nell'estensione singola) usa l'API JSON ufficiale dell'app, apre pagine con **Puntate Intere** + **Clip e Servizi** e riproduce gli asset Mediaset tramite guid. Il live usa i flussi DASH firmati senza DRM, mentre il VOD usa Widevine: la licenza viene inoltrata al player, che completa la challenge con il proprio CDM. Disponibile solo da Italia. Dalla scheda **Mediaset → Accedi con QR** si collega l'account (anche Google/Apple, tramite browser): il QR o il codice vanno confermati su `account.mediasetinfinity.mediaset.it/tv`. Il login è facoltativo e non è un abbonamento: senza account funzionano AVOD, WittyTV e dirette; il QR collega solo il tuo account e serve per i contenuti SVOD, riproducibili solo se l'account ha un piano attivo. Il token viene rinnovato automaticamente quando possibile.
 
 **KissKH e relay Cloudflare (opzionale)**: KissKH è protetto da Cloudflare e da alcune reti le richieste ricevono una *challenge* (`403` con `cf-mitigated: challenge`), quindi catalogo vuoto e niente riproduzione. Se succede solo a te e non ad altri utenti, il problema è la reputazione del tuo IP, non il plugin. Dal campo **Relay Cloudflare** nelle impostazioni KissKH si può indicare un relay fidato che esegua le richieste al posto dell'app:
 
@@ -237,7 +241,7 @@ Sorgente basata su IMDb (film e serie) con stream HLS fino a 4K. I token del CDN
 
 ### Sviluppo e build
 
-I moduli sono uno per provider: ogni cartella è un'estensione CloudStream indipendente (package `prisynx.providers`, RaiPlay in `prisynx.raiplay`). Il codice condiviso vive in `shared/`. Il repository segue la struttura ufficiale delle estensioni CloudStream:
+I moduli sono uno per provider: ogni cartella è un'estensione CloudStream indipendente (package `prisynx.providers`, RaiPlay in `prisynx.raiplay`, Mediaset in `prisynx.mediaset`). Il codice condiviso vive in `shared/`. Il repository segue la struttura ufficiale delle estensioni CloudStream:
 
 ```text
 main.json                     # manifest repository per l'app

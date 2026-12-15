@@ -17,7 +17,7 @@ import prisynx.providers.EurostreamingProvider
 import prisynx.providers.FilmezProvider
 import prisynx.providers.GuardoserieProvider
 import prisynx.providers.KissKHProvider
-import prisynx.providers.MediasetProvider
+import prisynx.mediaset.MediasetProvider
 import prisynx.providers.MovyitaProvider
 import prisynx.providers.OnlineSerieTvProvider
 import prisynx.providers.PaCCProvider
@@ -56,7 +56,7 @@ object HubSettings {
         HubSource("corsaroviola", "IlCorsaroViola") { CorsaroViolaProvider() },
         HubSource("pacc", "PaCC") { PaCCProvider() },
         HubSource("realtime", "Real Time") { RealtimeProvider() },
-        HubSource("mediaset", "Mediaset") { MediasetProvider() },
+        HubSource("mediaset", "Mediaset Infinity") { MediasetProvider() },
         HubSource("toonitalia", "Toonitalia") { ToonitaliaProvider() },
         HubSource("animeunity", "AnimeUnity") { AnimeUnityProvider() },
         HubSource("animesaturn", "AnimeSaturn") { AnimeSaturnProvider() },
@@ -91,18 +91,18 @@ object HubSettings {
                 editor?.apply()
             }
         }
-        // Keep initial Home lightweight (TopX Italia + TMDB only) so TV/FireStick devices
-        // with low RAM do not crash on startup; users can still re-enable any catalog in Home.
+        // Keep initial Home lightweight (TopX Italia + TMDB + Mediaset) so TV/FireStick
+        // devices with low RAM do not crash on startup; users can still re-enable any catalog in Home.
         if (!bool("home_default_v48", false)) {
             setBool("home_default_v48", true)
             topxMondo = false
             raiHome = false
             realtimeHome = false
-            mediasetHome = false
             kisskhHome = false
             kitsuHome = false
         }
-        // Re-enable lightweight Mediaset Home (Programmi TV + WittyTV only, 20 cards max each).
+        // Mediaset is always active by default on this fork, with WittyTV and
+        // every section enabled (all rows on); clear old lite-only overrides.
         if (!bool("mediaset_lite_v54", false)) {
             setBool("mediaset_lite_v54", true)
             mediasetHome = true
@@ -263,7 +263,12 @@ object HubSettings {
 
     // ------------------------------------------------------------ Mediaset
 
-    private val DEFAULT_MEDIASET_ROWS = setOf("programmi_tv", "wittytv")
+    // On this fork Mediaset keeps every row enabled by default (hub and
+    // standalone extension), including WittyTV and the heavier sections.
+    private val DEFAULT_MEDIASET_ROWS = setOf(
+        "programmi_tv", "wittytv", "dirette_tv", "fiction_e_serie_tv",
+        "cinema", "documentari", "kids"
+    )
 
     val MEDIASET_ROW_OPTIONS: List<Pair<String, String>> = listOf(
         "programmi_tv" to "Programmi TV",

@@ -3,6 +3,7 @@ package prisynx.hub
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
@@ -11,14 +12,20 @@ import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
+import prisynx.providers.KissKHProvider
 import prisynx.providers.VidxGo
 import com.fasterxml.jackson.databind.JsonNode
 import prisynx.providers.core.Kitsu
@@ -35,7 +42,34 @@ import java.util.concurrent.ConcurrentHashMap
 class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AnimeMovie, TvType.Live)
 
+    /**
+     * CloudStream snapshots `mainPage` when the provider repository is created,
+     * before the first home request. Declaring every row name we can know in
+     * advance lets the UI resolve a row's index instead of falling back to a
+     * concurrent request for every row. The first blank entry is the trigger
+     * used to build the whole home once; Mediaset rows are already complete on
+     * page 1, so their expansion returns no new cards. Rows with dynamic names
+     * (TopX, RaiPlay, Real Time) are left out and their expansion is rejected
+     * by [expandHomeRow].
+     */
+    override val mainPage: List<MainPageData> = buildList {
+        add(MainPageData("", "", false))
+        HubSettings.tmdbRows.forEach { add(MainPageData(it.row.name, it.row.name, false)) }
+        HubSettings.MEDIASET_ROW_OPTIONS.forEach { (_, label) ->
+            add(MainPageData("$MEDIASET_PREFIX $label", "$MEDIASET_PREFIX $label", false))
+        }
+        Kitsu.rows.forEach { add(MainPageData(it.name, it.name, false)) }
+        KissKHProvider.catalogs.forEach { add(MainPageData(it.label, it.label, false)) }
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page > 1) return expandHomeRow(page, request)
+        // The first call uses the dummy name and builds the whole home. The
+        // per-row calls (after a reload) must stay empty or rows would duplicate.
+        val requestName = (request as MainPageRequest?)?.name.orEmpty()
+        if (requestName.isNotBlank()) {
+            return newHomePageResponse(emptyList(), false)
+        }
         val rows = if (HubSettings.tmdbHome) {
             HubSettings.tmdbRows.filter { HubSettings.isTmdbRowEnabled(it) }
         } else {
@@ -78,11 +112,87 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
                 "kisskh" to KissKHHub.visibleRows(kisskh.rows)
             )
             val lists = HubSettings.homeOrder().flatMap { groups[it].orEmpty() }
+            // Mediaset rows are returned in full: CloudStream's scroll expansion
+            // is unreliable in the TV UI, so a fixed 20-card slice would stop the
+            // catalogue halfway through. The standalone extension does the same.
             newHomePageResponse(
                 lists,
                 tmdb.any { it.hasNext } || kitsu.isNotEmpty() || kisskh.hasNext
             )
         }
+    }
+
+    private data class ExpansionBatch(
+        val page: Int,
+        val names: MutableSet<String> = mutableSetOf(),
+        val direct: CompletableDeferred<Boolean> = CompletableDeferred()
+    )
+
+    private val expansionLock = Any()
+    private var expansionBatch: ExpansionBatch? = null
+    private val expansionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * When CloudStream cannot resolve a row index it asks for every `mainPage`
+     * entry at once. Only a direct single-row call (the normal path for
+     * Mediaset, TMDB, Kitsu and KissKH rows) may expand; a batch containing
+     * several rows is the fallback for an uncatalogued dynamic row and must not
+     * fetch or mark every other row.
+     */
+    private suspend fun isDirectExpansion(page: Int, name: String): Boolean {
+        val batch = synchronized(expansionLock) {
+            val existing = expansionBatch
+            if (existing != null && existing.page == page) {
+                existing
+            } else {
+                val created = ExpansionBatch(page)
+                expansionBatch = created
+                expansionScope.launch {
+                    delay(EXPANSION_BATCH_WINDOW_MS)
+                    val direct = synchronized(expansionLock) {
+                        if (expansionBatch === created) expansionBatch = null
+                        created.names.singleOrNull()?.isNotBlank() == true
+                    }
+                    created.direct.complete(direct)
+                }
+                created
+            }
+        }
+        synchronized(expansionLock) {
+            batch.names.add(name)
+        }
+        return batch.direct.await()
+    }
+
+    private suspend fun expandHomeRow(
+        page: Int,
+        request: MainPageRequest?
+    ): HomePageResponse {
+        val name = request?.name.orEmpty()
+        if (name.isBlank()) {
+            return newHomePageResponse(emptyList(), false)
+        }
+        if (!isDirectExpansion(page, name)) {
+            return newHomePageResponse(emptyList(), false)
+        }
+        if (name.startsWith("$MEDIASET_PREFIX ")) {
+            // The whole Mediaset row is already in the first home response.
+            // Returning the same row with hasNext=false stops CloudStream from
+            // asking for more pages or appending duplicates.
+            return newHomePageResponse(listOf(HomePageList(name, emptyList())), false)
+        }
+        val tmdbSpec = HubSettings.tmdbRows.firstOrNull { it.row.name == name }
+        if (tmdbSpec != null) {
+            val result = withTimeoutOrNull(TMDB_EXPAND_TIMEOUT_MS) {
+                fetchRow(tmdbSpec.row, page)
+            } ?: TmdbRowResult(name, emptyList(), false)
+            return newHomePageResponse(
+                listOf(HomePageList(name, result.list)),
+                result.hasNext
+            )
+        }
+        // Rows that are complete on the first page: stop cleanly.
+        return newHomePageResponse(listOf(HomePageList(name, emptyList())), false)
     }
 
     private suspend fun raiRows(): List<HomePageList> =
@@ -379,5 +489,8 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         const val REALTIME_TIMEOUT_MS = 20_000L
         const val MEDIASET_TIMEOUT_MS = 25_000L
         const val KISSKH_TIMEOUT_MS = 20_000L
+        const val TMDB_EXPAND_TIMEOUT_MS = 6_000L
+        const val EXPANSION_BATCH_WINDOW_MS = 120L
+        const val MEDIASET_PREFIX = "Mediaset ·"
     }
 }
