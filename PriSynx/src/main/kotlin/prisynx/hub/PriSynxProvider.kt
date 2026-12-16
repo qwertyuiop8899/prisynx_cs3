@@ -391,11 +391,14 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         val slug = m.groupValues[3]
         val apiKind = if (kind == "movie") "movies" else kind
 
-        val simkl = fetchJson("https://api.simkl.com/$apiKind/$simklId?extended=full")
+        val simkl = listOf(apiKind, "anime", "tv", "movies").distinct().firstNotNullOfOrNull { ep ->
+            fetchJson("https://api.simkl.com/$ep/$simklId?extended=full")
+                ?.takeIf { !it.path("ids").isMissingNode && it.path("ids").size() > 0 }
+        }
         val animeType = simkl?.path("anime_type")?.asText("").orEmpty()
         val simklType = simkl?.path("type")?.asText("").orEmpty()
-        val isMovie = kind == "movie" || kind == "movies" ||
-            animeType.equals("movie", true) || simklType.equals("movie", true)
+        val isMovie = (simkl == null && (kind == "movie" || kind == "movies")) ||
+            animeType.equals("movie", true) || simklType.equals("movie", true) || simklType.equals("movies", true)
         val isTv = !isMovie
 
         val ids = simkl?.path("ids")
