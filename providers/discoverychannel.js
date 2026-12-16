@@ -1,4 +1,4 @@
-// Real Time / NOVE / DMAX / Food Network / HGTV (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
+// Discovery Channel / Real Time / NOVE / DMAX / Food Network / HGTV (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
 // Token anonimo dalla pagina del programma + videoPlaybackInfo dall'IP del dispositivo:
 // l'URL HLS e' firmato con l'IP di chi lo chiede e scade dopo pochi minuti.
 
@@ -39,7 +39,7 @@ function req(url, opts) {
   }).catch(function () { return { ok: false, status: 0, text: '' }; });
 }
 
-function log(msg) { try { console.log('[RealTime] ' + msg); } catch (e) { } }
+function log(msg) { try { console.log('[DiscoveryChannel] ' + msg); } catch (e) { } }
 
 function parseJson(t) { try { return JSON.parse(t); } catch (e) { return null; } }
 
@@ -288,13 +288,13 @@ function findStreams(tmdbId, mediaType, season, episode) {
         url: url,
         type: 'hls',
         quality: quality,
-        provider: 'realtime',
+        provider: 'discoverychannel',
         headers: headers,
         behaviorHints: {
           notWebReady: true,
           headers: headers,
           proxyHeaders: { request: headers },
-          bingeGroup: 'realtime-discovery',
+          bingeGroup: 'discoverychannel-discovery',
           filename: ch.env + '-' + slug + '-S' + pad2(s) + 'E' + pad2(ep) + '.m3u8'
         }
       }];

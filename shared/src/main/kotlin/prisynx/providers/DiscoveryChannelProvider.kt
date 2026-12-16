@@ -36,20 +36,16 @@ import prisynx.providers.core.qualityFromHeight
 import java.net.URI
 
 /**
- * Real Time / NOVE / DMAX / Food Network / HGTV (Discovery Italia).
+ * Discovery Channel (Real Time, NOVE, DMAX, Food Network, HGTV) - Discovery Italia.
  *
  * The catalogue, show pages and episode lists come from Discovery's Aurora
  * API, so this provider has its own native catalogue instead of using the
  * shared TMDB rows. Playback URLs are signed with the device IP and expire
  * quickly.
- *
- * [onlyChannels] restricts the provider to a subset of Aurora environments,
- * allowing standalone modules (e.g. HGTV) to reuse the same implementation.
  */
-class RealtimeProvider(
-    providerName: String = "Real Time",
-    providerUrl: String = "https://realtime.it",
-    onlyChannels: Set<String>? = null
+class DiscoveryChannelProvider(
+    providerName: String = "Discovery Channel",
+    providerUrl: String = "https://www.discoverychannel.it"
 ) : TmdbProvider(providerName, providerUrl) {
     override val supportsMovies = false
     override val supportsTv = true
@@ -72,7 +68,7 @@ class RealtimeProvider(
         Channel("dmaxit", "programmi-dmax", "https://dmax.it", "DMAX"),
         Channel("foodnetwork", "programmi-food-network", "https://foodnetwork.it", "Food Network"),
         Channel("hgtvit", "programmi-hgtv", "https://homegardentv.it", "HGTV")
-    ).filter { onlyChannels == null || it.env in onlyChannels }
+    )
 
     private data class NativeRef(
         val channel: Channel,

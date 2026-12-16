@@ -94,8 +94,8 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             .map { HomePageList("RaiPlay · ${it.name}", it.list, isHorizontalImages = true) }
 
     private suspend fun realtimeRows(): List<HomePageList> =
-        RealtimeHub.visibleRows(RealtimeHub.rows())
-            .map { HomePageList("Real Time · ${it.name}", it.list) }
+        DiscoveryChannelHub.visibleRows(DiscoveryChannelHub.rows())
+            .map { HomePageList("Discovery Channel · ${it.name}", it.list) }
 
     private suspend fun mediasetRows(): List<HomePageList> =
         MediasetHub.homeRows()
@@ -157,7 +157,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             if (!HubSettings.realtimeSearch) emptyList()
             else withTimeoutOrNull(REALTIME_TIMEOUT_MS) {
                 try {
-                    RealtimeHub.api.searchNative(query)
+                    DiscoveryChannelHub.api.searchNative(query)
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -225,7 +225,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             }
         }
         if (KissKHHub.isKissUrl(url)) return KissKHHub.api.load(url)
-        if (RealtimeHub.isNativeUrl(url)) return RealtimeHub.api.load(url)
+        if (DiscoveryChannelHub.isNativeUrl(url)) return DiscoveryChannelHub.api.load(url)
         if (MediasetHub.isNativeUrl(url)) return MediasetHub.api.load(url)
         return RaiHub.api.load(url)
             ?: throw com.lagradost.cloudstream3.ErrorLoadingException("RaiPlay: contenuto non disponibile")
@@ -243,8 +243,8 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         if (KissKHHub.isKissUrl(data)) {
             return KissKHHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
         }
-        if (RealtimeHub.isNativeUrl(data)) {
-            return RealtimeHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
+        if (DiscoveryChannelHub.isNativeUrl(data)) {
+            return DiscoveryChannelHub.api.loadLinks(data, isCasting, subtitleCallback, callback)
         }
         if (MediasetHub.isNativeUrl(data)) {
             return MediasetHub.api.loadLinks(data, isCasting, subtitleCallback, callback)

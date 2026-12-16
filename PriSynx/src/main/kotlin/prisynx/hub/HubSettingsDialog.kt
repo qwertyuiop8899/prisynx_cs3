@@ -58,7 +58,7 @@ object HubSettingsDialog {
     private var mediasetQrOpen = false
 
     private val tabs = listOf(
-        "Provider", "Home", "TopX", "Anime", "KissKH", "RaiPlay", "Real Time", "Mediaset", "Debrid", "Altro"
+        "Provider", "Home", "TopX", "Anime", "KissKH", "RaiPlay", "Discovery Channel", "Mediaset", "Debrid", "Altro"
     )
 
     private class Ui(val context: Context, val content: LinearLayout, val scroll: ScrollView) {
@@ -180,7 +180,7 @@ object HubSettingsDialog {
             "Anime" -> animeTab(ui)
             "KissKH" -> kisskhTab(ui)
             "RaiPlay" -> raiTab(ui)
-            "Real Time" -> realtimeTab(ui)
+            "Discovery Channel" -> discoveryChannelTab(ui)
             "Mediaset" -> mediasetTab(ui)
             "Debrid" -> debridTab(ui)
             else -> otherTab(ui)
@@ -332,7 +332,7 @@ object HubSettingsDialog {
             set = { HubSettings.raiHome = it }
         )
         addCatalogToggle(
-            "Real Time",
+            "Discovery Channel",
             "Righe Real Time / NOVE / DMAX / Food Network / HGTV in Home (ricerca sempre attiva)",
             get = { HubSettings.realtimeHome },
             set = { HubSettings.realtimeHome = it }
@@ -643,35 +643,35 @@ object HubSettingsDialog {
         )
     }
 
-    // ------------------------------------------------------------ Real Time
+    // ------------------------------------------------------------ Discovery Channel
 
-    private fun realtimeTab(ui: Ui) {
+    private fun discoveryChannelTab(ui: Ui) {
         val c = ui.context
-        heading(ui, "Real Time",
+        heading(ui, "Discovery Channel",
             "Programmi di Real Time, NOVE, DMAX, Food Network e HGTV dentro PriSynx (solo Italia).")
         val banner = ramDisclaimerBanner(c)
         ui.content.addView(banner, rowParams(c))
-        ui.content.addView(toggleRow(c, "Righe Real Time in home", null,
+        ui.content.addView(toggleRow(c, "Righe Discovery Channel in home", null,
             get = { HubSettings.realtimeHome },
             set = {
                 HubSettings.realtimeHome = it
                 paintRamDisclaimer(banner)
             }
         ), rowParams(c))
-        ui.content.addView(toggleRow(c, "Risultati Real Time nella ricerca", null,
+        ui.content.addView(toggleRow(c, "Risultati Discovery Channel nella ricerca", null,
             get = { HubSettings.realtimeSearch },
             set = { HubSettings.realtimeSearch = it }
         ), rowParams(c))
 
-        heading(ui, "Canali Real Time", "Scegli quali righe dei canali mostrare nella home.")
+        heading(ui, "Canali Discovery Channel", "Scegli quali righe dei canali mostrare nella home.")
         asyncList(ui,
-            load = { runBlocking { RealtimeHub.rows() }.map { RealtimeHub.key(it) to it.name } },
+            load = { runBlocking { DiscoveryChannelHub.rows() }.map { DiscoveryChannelHub.key(it) to it.name } },
             isOn = { HubSettings.isRealtimeRowEnabled(it) },
             setOn = { key, on -> HubSettings.setRealtimeRowEnabled(key, on) },
-            empty = "Real Time non raggiungibile (serve una connessione italiana)."
+            empty = "Discovery Channel non raggiungibile (serve una connessione italiana)."
         )
-        ui.content.addView(actionRow(c, "Ricarica righe Real Time", null) {
-            RealtimeHub.clearCache()
+        ui.content.addView(actionRow(c, "Ricarica righe Discovery Channel", null) {
+            DiscoveryChannelHub.clearCache()
             refresh(ui)
         }, rowParams(c))
     }
@@ -1216,7 +1216,7 @@ object HubSettingsDialog {
 
         heading(ui, "Ripristino", null)
         ui.content.addView(actionRow(c, "Ripristina impostazioni predefinite",
-            "Provider, ordine, cataloghi, TopX, anime, RaiPlay, Real Time, KissKH, TV e debrid") {
+            "Provider, ordine, cataloghi, TopX, anime, RaiPlay, Discovery Channel, KissKH, TV e debrid") {
             AlertDialog.Builder(c)
                 .setTitle("Ripristinare tutto?")
                 .setMessage("Tutte le impostazioni di PriSynx torneranno ai valori predefiniti.")
@@ -1225,7 +1225,7 @@ object HubSettingsDialog {
                     TopX.clearCache()
                     TmdbHomeCache.clearCache()
                     KissKHHub.clearCache()
-                    RealtimeHub.clearCache()
+                    DiscoveryChannelHub.clearCache()
                     MediasetHub.clearCache()
                     toast(c, "Impostazioni ripristinate")
                     refresh(ui)
