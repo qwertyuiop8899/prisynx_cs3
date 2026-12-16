@@ -2,10 +2,10 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
 }
 
-version = 3
+version = 4
 
 cloudstream {
-    description = "Real Time: programmi e serie TV del canale Real Time."
+    description = "Real Time, NOVE, DMAX, Food Network e HGTV: programmi e serie TV dei canali Discovery Italia."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("TvSeries", "Live", "Movie")

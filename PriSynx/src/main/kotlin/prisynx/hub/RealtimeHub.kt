@@ -5,7 +5,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import prisynx.providers.RealtimeProvider
 
 /**
- * Real Time / NOVE / DMAX / Food Network inside the hub. Discovery's Aurora
+ * Real Time / NOVE / DMAX / Food Network / HGTV inside the hub. Discovery's Aurora
  * API has its own catalogue and page urls, so rows, search results and pages
  * are forwarded here. The provider is renamed "PriSynx" so every card and
  * episode it builds is routed back to the hub.

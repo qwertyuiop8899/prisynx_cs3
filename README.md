@@ -18,6 +18,7 @@ Suite di plugin per **Nuvio** e **NuvioTV** per lo streaming in lingua italiana 
 | 🌐 | **PaCC** | Film & Serie TV | 1080p / 720p · HLS | 🇮🇹 Audio ITA + Sub-ITA | Multi-server HLS con traccia audio italiana |
 | 🎨 | **Toonitalia** | Cartoni & Serie TV | 1080p / 720p · HLS / MP4 | 🇮🇹 Audio ITA + Sub-ITA | Cartoni animati, serie vintage e anime (VOE, Uqload) |
 | 🍰 | **Real Time** | Canale TV / Reality | 1080p · HLS | 🇮🇹 Audio ITA | Programmi Discovery Italia ufficiali (solo stagioni online) |
+| 🏠 | **HGTV** | Canale TV / Casa & Design | 1080p · HLS | 🇮🇹 Audio ITA | Programmi HGTV – Home & Garden TV ufficiali (Discovery Italia, solo stagioni online) |
 | 🏛️ | **RaiPlay** | Fiction, Film & Doc | 1080p · HLS | 🇮🇹 Audio ITA | Catalogo RaiPlay ufficiale in alta definizione (DRM-free) |
 | 🏟️ | **PriSynx Live** | TV + sport live | HLS / DASH | 🌍 | Addon separato (Vavoo non è più dentro PriSynx): TV Vavoo (nazioni selezionabili, EPG Italia) + eventi sportivi live **SportzX** (F1, MotoGP, calcio UEFA, NBA, NHL, UFC...) + **Partite.cc** (in diretta ora, campionati a scelta – default Serie A –, canali TV a scelta – default tutti gli italiani; nessun login). Locandine verticali con loghi squadre/canali; campionati e canali senza login. ClearKey DASH decifrato dal player, pagine embed WASM escluse. Impostazioni: nazioni, sport, solo live, canali DRM, sezioni/campionati/canali Partite.cc |
 | 🌸 | **AnimeWorld** | Anime | 1080p / 720p · MP4 | 🇮🇹 Doppiato + 🇯🇵 SUB-ITA | Link MP4 diretti veloci con mapping automatico |
@@ -115,13 +116,13 @@ In CloudStream: **Impostazioni → Estensioni → Aggiungi repository** e incoll
 Il vecchio URL `.../main/main.json` resta valido e mostra tutte le estensioni insieme.
 Non installare insieme PriSynx e i provider singoli: avresti i link doppi.
 
-Provider singoli disponibili: `Altadefinizione`, `AnimeSaturn`, `AnimeUnity`, `AnimeWorld`, `CB01`, `IlCorsaroViola`, `DualSync`, `Eurostreaming`, `Filmez`, `Guardoserie`, `KissKH`, `MovyITA`, `OnlineSerieTV`, `PaCC`, `RaiPlay`, `RealTime`, `Toonitalia`, `VidxGo`, `VixSrc`.
+Provider singoli disponibili: `Altadefinizione`, `AnimeSaturn`, `AnimeUnity`, `AnimeWorld`, `CB01`, `IlCorsaroViola`, `DualSync`, `Eurostreaming`, `Filmez`, `Guardoserie`, `HGTV`, `KissKH`, `MovyITA`, `OnlineSerieTV`, `PaCC`, `RaiPlay`, `RealTime`, `Toonitalia`, `VidxGo`, `VixSrc`.
 
 **KissKH** include un catalogo nativo (drama e film coreani, giapponesi e thailandesi, più anime) e apre schede/episodi usando gli ID KissKH: non serve un ID TMDB/IMDb per navigare il catalogo.
 
 ### 🧩 PriSynx (hub con menu)
 
-L'estensione **PriSynx** raccoglie in un'unica sorgente tutti i provider, **RaiPlay** e **KissKH**: al click su un titolo TMDB interroga in parallelo le sorgenti attive e invia i link nell'ordine scelto; le righe e i risultati RaiPlay (film, serie, documentari, dirette) si aprono e si riproducono direttamente dal catalogo Rai, le righe e i risultati Real Time/NOVE/DMAX/Food Network si aprono dal catalogo Discovery, mentre KissKH usa il proprio catalogo nativo (drama e film asiatici).
+L'estensione **PriSynx** raccoglie in un'unica sorgente tutti i provider, **RaiPlay** e **KissKH**: al click su un titolo TMDB interroga in parallelo le sorgenti attive e invia i link nell'ordine scelto; le righe e i risultati RaiPlay (film, serie, documentari, dirette) si aprono e si riproducono direttamente dal catalogo Rai, le righe e i risultati Real Time/NOVE/DMAX/Food Network/HGTV si aprono dal catalogo Discovery, mentre KissKH usa il proprio catalogo nativo (drama e film asiatici).
 Dal pulsante ⚙️ dell'estensione (*Impostazioni → Estensioni → PriSynx*) si apre il menu a schermo intero, pensato per il telecomando (frecce + OK, *Indietro* per chiudere; ogni modifica è salvata subito, ricarica la home per vederla):
 
 | Scheda | Cosa si può fare |
@@ -131,14 +132,14 @@ Dal pulsante ⚙️ dell'estensione (*Impostazioni → Estensioni → PriSynx*) 
 | **TopX** | Mostrare/nascondere TopX, **stile Portrait o Landscape** (copertine fresh verticali o orizzontali, con un manifest per stile), cambiare/ripristinare l'URL del manifest dello stile attivo, mostrare/nascondere i singoli cataloghi e **ordinarli** con ▲ ▼ |
 | **Anime** | Anime dal catalogo **Kitsu** (righe in home: tendenza, in corso, più popolari, più votati; risultati nella ricerca) e opzione per nascondere gli anime giapponesi da TMDB |
 | **RaiPlay** | Righe RaiPlay in home e risultati RaiPlay nella ricerca (ON/OFF), scelta delle singole righe RaiPlay |
-| **Real Time** | Righe Real Time/NOVE/DMAX/Food Network in home e risultati Real Time nella ricerca (ON/OFF), scelta dei singoli canali, ricarica delle righe |
+| **Real Time** | Righe Real Time/NOVE/DMAX/Food Network/HGTV in home e risultati Real Time nella ricerca (ON/OFF), scelta dei singoli canali, ricarica delle righe |
 | **KissKH** | Righe KissKH in home e risultati KissKH nella ricerca (ON/OFF), scelta dei cataloghi (drama/film coreani, giapponesi, thailandesi, anime) e impostazioni KissKH (URL, chiave DeepL, lingua di traduzione, filtro adulti) |
 | **Debrid** | Sblocco dei magnet di **IlCorsaroViola** in link diretti con **Real-Debrid**, **AllDebrid** o **TorBox**: scelta del servizio, chiave API (con verifica dell'account), ON/OFF e **attesa massima** del download (0/20/40/60/90/120 s) |
 | **Altro** | **Sincronizzazione Cloud E2EE (PriSynx Vault)** con PIN a 6 cifre, numero massimo di torrent IlCorsaroViola, **Movy/DualSync: solo link sincronizzati**, ripristino impostazioni |
 
 **KissKH nel hub**: le righe native compaiono in home (se attive) e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da KissKH. La voce *Provider* include KissKH come sorgente per i titoli TMDB: si può disattivare o spostare nell'ordine come le altre.
 
-**Real Time nel hub**: le righe native di Real Time, NOVE, DMAX e Food Network compaiono in home (se attive, solo da Italia) e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da Discovery. La voce *Provider* include Real Time come sorgente per i titoli TMDB: si può disattivare o spostare nell'ordine come le altre.
+**Real Time nel hub**: le righe native di Real Time, NOVE, DMAX, Food Network e HGTV compaiono in home (se attive, solo da Italia) e i risultati nella ricerca; aprendo una scheda, episodi e stream vengono risolti da Discovery. La voce *Provider* include Real Time come sorgente per i titoli TMDB: si può disattivare o spostare nell'ordine come le altre.
 
 **KissKH e relay Cloudflare (opzionale)**: KissKH è protetto da Cloudflare e da alcune reti le richieste ricevono una *challenge* (`403` con `cf-mitigated: challenge`), quindi catalogo vuoto e niente riproduzione. Se succede solo a te e non ad altri utenti, il problema è la reputazione del tuo IP, non il plugin. Dal campo **Relay Cloudflare** nelle impostazioni KissKH si può indicare un relay fidato che esegua le richieste al posto dell'app:
 
@@ -220,7 +221,7 @@ Sorgente basata su IMDb (film e serie) con stream HLS fino a 4K. I token del CDN
 
 | Funzione | Dettagli |
 | :--- | :--- |
-| 🏠 Home e ricerca | Catalogo e ricerca tramite TMDB (titoli italiani); **Real Time / NOVE / DMAX / Food Network** usano il catalogo nativo Discovery Aurora |
+| 🏠 Home e ricerca | Catalogo e ricerca tramite TMDB (titoli italiani); **Real Time / NOVE / DMAX / Food Network / HGTV** usano il catalogo nativo Discovery Aurora |
 | 🎬 Film e serie | URL TMDB reali (`themoviedb.org/movie/ID`, `/tv/ID`) e URL nativi Discovery, risolti al click |
 | ▶️ Streaming | HLS/MP4/Magnet tramite `ExtractorLink` nativi |
 | 🇮🇹 Audio italiano | VixSrc, PaCC, anime, CB01/Eurostreaming (MaxStream/uprot), RaiPlay |

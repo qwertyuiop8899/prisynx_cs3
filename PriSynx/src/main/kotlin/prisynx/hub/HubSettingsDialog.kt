@@ -333,7 +333,7 @@ object HubSettingsDialog {
         )
         addCatalogToggle(
             "Real Time",
-            "Righe Real Time / NOVE / DMAX in Home (ricerca sempre attiva)",
+            "Righe Real Time / NOVE / DMAX / Food Network / HGTV in Home (ricerca sempre attiva)",
             get = { HubSettings.realtimeHome },
             set = { HubSettings.realtimeHome = it }
         )
@@ -648,7 +648,7 @@ object HubSettingsDialog {
     private fun realtimeTab(ui: Ui) {
         val c = ui.context
         heading(ui, "Real Time",
-            "Programmi di Real Time, NOVE, DMAX e Food Network dentro PriSynx (solo Italia).")
+            "Programmi di Real Time, NOVE, DMAX, Food Network e HGTV dentro PriSynx (solo Italia).")
         val banner = ramDisclaimerBanner(c)
         ui.content.addView(banner, rowParams(c))
         ui.content.addView(toggleRow(c, "Righe Real Time in home", null,

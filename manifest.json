@@ -314,8 +314,8 @@
     {
       "id": "prisynx-realtime",
       "name": "🍰 Real Time",
-      "description": "Real Time, NOVE, DMAX e Food Network (Discovery Italia) HLS 1080p in italiano, puntate online ufficiali",
-      "version": "1.2.1",
+      "description": "Real Time, NOVE, DMAX, Food Network e HGTV (Discovery Italia) HLS 1080p in italiano, puntate online ufficiali",
+      "version": "1.2.2",
       "author": "PriSynx",
       "resources": [
         "stream"

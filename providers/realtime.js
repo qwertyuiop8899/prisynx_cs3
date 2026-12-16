@@ -1,4 +1,4 @@
-// Real Time / NOVE / DMAX / Food Network (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
+// Real Time / NOVE / DMAX / Food Network / HGTV (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
 // Token anonimo dalla pagina del programma + videoPlaybackInfo dall'IP del dispositivo:
 // l'URL HLS e' firmato con l'IP di chi lo chiede e scade dopo pochi minuti.
 
@@ -10,7 +10,8 @@ var CHANNELS = [
   { env: 'realtime', parent: 'programmi-real-time', site: 'https://realtime.it', name: 'Real Time' },
   { env: 'nove', parent: 'programmi-nove', site: 'https://nove.tv', name: 'NOVE' },
   { env: 'dmaxit', parent: 'programmi-dmax', site: 'https://dmax.it', name: 'DMAX' },
-  { env: 'foodnetwork', parent: 'programmi-food-network', site: 'https://foodnetwork.it', name: 'Food Network' }
+  { env: 'foodnetwork', parent: 'programmi-food-network', site: 'https://foodnetwork.it', name: 'Food Network' },
+  { env: 'hgtvit', parent: 'programmi-hgtv', site: 'https://homegardentv.it', name: 'HGTV' }
 ];
 
 function siteHeaders(ch, extra) {
