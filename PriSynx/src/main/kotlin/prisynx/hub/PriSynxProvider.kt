@@ -29,6 +29,7 @@ import prisynx.providers.core.MediaRef
 import prisynx.providers.core.TmdbProvider
 import prisynx.providers.core.TmdbRow
 import prisynx.providers.core.TmdbRowResult
+import prisynx.providers.core.enc
 import prisynx.providers.core.isTmdbAnime
 import prisynx.providers.core.kitsuCard
 import java.util.concurrent.ConcurrentHashMap
@@ -216,6 +217,13 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
             }
         }
         if (KitsuRef.parse(url) != null) return super.load(url)
+        if (url.contains("simkl.com/", ignoreCase = true)) {
+            val simklRef = resolveSimklRef(url)
+                ?: throw com.lagradost.cloudstream3.ErrorLoadingException("SIMKL: titolo non trovato su TMDB")
+            return super.load(simklRef.asData()).apply {
+                posterUrl = TopX.posterFor(simklRef.isTv, simklRef.id)
+            }
+        }
         if (KissKHHub.isKissUrl(url)) return KissKHHub.api.load(url)
         if (RealtimeHub.isNativeUrl(url)) return RealtimeHub.api.load(url)
         if (MediasetHub.isNativeUrl(url)) return MediasetHub.api.load(url)
@@ -372,6 +380,42 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         return found
     }
 
+    private suspend fun resolveSimklRef(url: String): MediaRef? {
+        val m = SIMKL_URL_RE.find(url) ?: return null
+        val kind = m.groupValues[1].lowercase()
+        val simklId = m.groupValues[2]
+        val slug = m.groupValues[3]
+        val isTv = kind != "movie" && kind != "movies"
+        val apiKind = if (kind == "movie") "movies" else kind
+
+        val simkl = fetchJson("https://api.simkl.com/$apiKind/$simklId?extended=full")
+        val ids = simkl?.path("ids")
+        val tmdbId = ids?.path("tmdb")?.asText("")?.toIntOrNull()
+        if (tmdbId != null && tmdbId > 0) return MediaRef(isTv = isTv, id = tmdbId)
+
+        val imdb = ids?.path("imdb")?.asText("")?.takeIf { it.startsWith("tt") }
+        if (imdb != null) {
+            val found = fetchJson(tmdbUrl("find/$imdb", "external_source=imdb_id"))
+            val primary = found?.path(if (isTv) "tv_results" else "movie_results")?.firstOrNull()?.path("id")?.asInt(0) ?: 0
+            if (primary > 0) return MediaRef(isTv = isTv, id = primary)
+            val alt = found?.path(if (isTv) "movie_results" else "tv_results")?.firstOrNull()?.path("id")?.asInt(0) ?: 0
+            if (alt > 0) return MediaRef(isTv = !isTv, id = alt)
+        }
+
+        val query = simkl?.path("title")?.asText("")?.takeIf { it.isNotBlank() }
+            ?: slug.replace('-', ' ').trim().takeIf { it.isNotBlank() }
+            ?: return null
+        val year = simkl?.path("year")?.asInt(0)?.takeIf { it > 1900 }
+        val extra = buildString {
+            append("query=").append(enc(query))
+            if (year != null) append(if (isTv) "&first_air_date_year=" else "&year=").append(year)
+        }
+        val search = fetchJson(tmdbUrl(if (isTv) "search/tv" else "search/movie", extra))
+            ?: fetchJson(tmdbUrl(if (isTv) "search/tv" else "search/movie", "query=${enc(query)}"))
+        val hit = search?.path("results")?.firstOrNull()?.path("id")?.asInt(0) ?: 0
+        return if (hit > 0) MediaRef(isTv = isTv, id = hit) else null
+    }
+
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
         VidxGo.interceptorFor(extractorLink)
 
@@ -381,5 +425,6 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
         const val REALTIME_TIMEOUT_MS = 20_000L
         const val MEDIASET_TIMEOUT_MS = 25_000L
         const val KISSKH_TIMEOUT_MS = 20_000L
+        val SIMKL_URL_RE = Regex("""https?://(?:www\.)?simkl\.com/(tv|movie|movies|anime)/(\d+)(?:/([^/?#]+))?""", RegexOption.IGNORE_CASE)
     }
 }
