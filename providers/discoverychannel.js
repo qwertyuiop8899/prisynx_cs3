@@ -1,4 +1,4 @@
-// Real Time / NOVE / DMAX / Food Network (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
+// Discovery Channel / Real Time / NOVE / DMAX / Food Network / HGTV (Discovery Italia) - provider per NuvioTV / Nuvio Mobile (nessun server esterno).
 // Token anonimo dalla pagina del programma + videoPlaybackInfo dall'IP del dispositivo:
 // l'URL HLS e' firmato con l'IP di chi lo chiede e scade dopo pochi minuti.
 
@@ -10,7 +10,8 @@ var CHANNELS = [
   { env: 'realtime', parent: 'programmi-real-time', site: 'https://realtime.it', name: 'Real Time' },
   { env: 'nove', parent: 'programmi-nove', site: 'https://nove.tv', name: 'NOVE' },
   { env: 'dmaxit', parent: 'programmi-dmax', site: 'https://dmax.it', name: 'DMAX' },
-  { env: 'foodnetwork', parent: 'programmi-food-network', site: 'https://foodnetwork.it', name: 'Food Network' }
+  { env: 'foodnetwork', parent: 'programmi-food-network', site: 'https://foodnetwork.it', name: 'Food Network' },
+  { env: 'hgtvit', parent: 'programmi-hgtv', site: 'https://homegardentv.it', name: 'HGTV' }
 ];
 
 function siteHeaders(ch, extra) {
@@ -38,7 +39,7 @@ function req(url, opts) {
   }).catch(function () { return { ok: false, status: 0, text: '' }; });
 }
 
-function log(msg) { try { console.log('[RealTime] ' + msg); } catch (e) { } }
+function log(msg) { try { console.log('[DiscoveryChannel] ' + msg); } catch (e) { } }
 
 function parseJson(t) { try { return JSON.parse(t); } catch (e) { return null; } }
 
@@ -287,13 +288,13 @@ function findStreams(tmdbId, mediaType, season, episode) {
         url: url,
         type: 'hls',
         quality: quality,
-        provider: 'realtime',
+        provider: 'discoverychannel',
         headers: headers,
         behaviorHints: {
           notWebReady: true,
           headers: headers,
           proxyHeaders: { request: headers },
-          bingeGroup: 'realtime-discovery',
+          bingeGroup: 'discoverychannel-discovery',
           filename: ch.env + '-' + slug + '-S' + pad2(s) + 'E' + pad2(ep) + '.m3u8'
         }
       }];

@@ -21,7 +21,7 @@ import prisynx.providers.MediasetProvider
 import prisynx.providers.MovyitaProvider
 import prisynx.providers.OnlineSerieTvProvider
 import prisynx.providers.PaCCProvider
-import prisynx.providers.RealtimeProvider
+import prisynx.providers.DiscoveryChannelProvider
 import prisynx.providers.ToonitaliaProvider
 import prisynx.providers.VidxGoProvider
 import prisynx.providers.VixSrcProvider
@@ -55,7 +55,7 @@ object HubSettings {
         HubSource("vidfast", "VidFast") { VidFastProvider() },
         HubSource("corsaroviola", "IlCorsaroViola") { CorsaroViolaProvider() },
         HubSource("pacc", "PaCC") { PaCCProvider() },
-        HubSource("realtime", "Real Time") { RealtimeProvider() },
+        HubSource("realtime", "Discovery Channel") { DiscoveryChannelProvider() },
         HubSource("mediaset", "Mediaset") { MediasetProvider() },
         HubSource("toonitalia", "Toonitalia") { ToonitaliaProvider() },
         HubSource("animeunity", "AnimeUnity") { AnimeUnityProvider() },
@@ -248,7 +248,7 @@ object HubSettings {
     fun isRaiRowEnabled(key: String) = bool("rai_row_$key", true)
     fun setRaiRowEnabled(key: String, on: Boolean) = setBool("rai_row_$key", on)
 
-    // ------------------------------------------------------------ Real Time
+    // ------------------------------------------------------------ Discovery Channel
 
     var realtimeHome: Boolean
         get() = bool("realtime_home", false)
@@ -348,7 +348,7 @@ object HubSettings {
         "tmdb" to "Cataloghi TMDB",
         "kitsu" to "Anime (Kitsu)",
         "rai" to "RaiPlay",
-        "realtime" to "Real Time",
+        "realtime" to "Discovery Channel",
         "mediaset" to "Mediaset & WittyTV",
         "kisskh" to "KissKH"
     )
@@ -362,7 +362,7 @@ object HubSettings {
         } else {
             listOf("tmdb", "topx", "kitsu", "rai", "realtime", "mediaset", "kisskh")
         }
-        // Older builds saved the order before Real Time / Mediaset existed: insert
+        // Older builds saved the order before Discovery Channel / Mediaset existed: insert
         // them right before KissKH instead of leaving them at the end.
         val order = saved.toMutableList()
         if (order.isNotEmpty() && "realtime" !in order) {
@@ -380,7 +380,7 @@ object HubSettings {
         if (topxMondo) add("TopX Mondo")
         if (kitsuHome) add("Anime (Kitsu)")
         if (raiHome) add("RaiPlay")
-        if (realtimeHome) add("Real Time")
+        if (realtimeHome) add("Discovery Channel")
         if (hasHeavyMediasetRows()) add("Mediaset (extra)")
         if (kisskhHome) add("KissKH")
     }

@@ -36,14 +36,17 @@ import prisynx.providers.core.qualityFromHeight
 import java.net.URI
 
 /**
- * Real Time / NOVE / DMAX / Food Network (Discovery Italia).
+ * Discovery Channel (Real Time, NOVE, DMAX, Food Network, HGTV) - Discovery Italia.
  *
  * The catalogue, show pages and episode lists come from Discovery's Aurora
  * API, so this provider has its own native catalogue instead of using the
  * shared TMDB rows. Playback URLs are signed with the device IP and expire
  * quickly.
  */
-class RealtimeProvider : TmdbProvider("Real Time", "https://realtime.it") {
+class DiscoveryChannelProvider(
+    providerName: String = "Discovery Channel",
+    providerUrl: String = "https://www.discoverychannel.it"
+) : TmdbProvider(providerName, providerUrl) {
     override val supportsMovies = false
     override val supportsTv = true
 
@@ -63,7 +66,8 @@ class RealtimeProvider : TmdbProvider("Real Time", "https://realtime.it") {
         Channel("realtime", "programmi-real-time", "https://realtime.it", "Real Time"),
         Channel("nove", "programmi-nove", "https://nove.tv", "NOVE"),
         Channel("dmaxit", "programmi-dmax", "https://dmax.it", "DMAX"),
-        Channel("foodnetwork", "programmi-food-network", "https://foodnetwork.it", "Food Network")
+        Channel("foodnetwork", "programmi-food-network", "https://foodnetwork.it", "Food Network"),
+        Channel("hgtvit", "programmi-hgtv", "https://homegardentv.it", "HGTV")
     )
 
     private data class NativeRef(
@@ -211,8 +215,8 @@ class RealtimeProvider : TmdbProvider("Real Time", "https://realtime.it") {
         }
     }
 
-    private suspend fun fetchHome(channel: Channel): JsonNode? {
-        val url = "$api/site/page/homepage/?include=default" +
+    private suspend fun fetchPage(channel: Channel, slug: String): JsonNode? {
+        val url = "$api/site/page/$slug/?include=default" +
             "&filter%5Benvironment%5D=${channel.env}&v=2"
         return try {
             json.readTree(net.get(url, headers = jsonHeaders(channel), timeout = 30).text)
@@ -221,21 +225,31 @@ class RealtimeProvider : TmdbProvider("Real Time", "https://realtime.it") {
         }
     }
 
+    private suspend fun fetchHome(channel: Channel): JsonNode? = fetchPage(channel, "homepage")
+
+    private suspend fun fetchCategory(channel: Channel): JsonNode? = fetchPage(channel, channel.parent)
+
     private suspend fun catalogRows(): List<HomePageList> = coroutineScope {
         val perChannel = channels.map { channel ->
             async {
-                val page = fetchHome(channel) ?: return@async null
+                val homeAsync = async { fetchHome(channel) }
+                val categoryAsync = async { fetchCategory(channel) }
+                val pages = listOfNotNull(homeAsync.await(), categoryAsync.await())
+                if (pages.isEmpty()) return@async null
                 val shows = LinkedHashMap<String, SearchResponse>()
-                for (block in page.path("blocks")) {
-                    if (block.path("type").asText("") != "collectionBlock") continue
-                    for (item in block.path("items")) {
-                        val card = catalogCard(item, channel) ?: continue
-                        val slug = item.path("slug").asText("").ifBlank { item.path("url").asText("") }
-                        if (!shows.containsKey(slug)) shows[slug] = card
+                for (page in pages) {
+                    for (block in page.path("blocks")) {
+                        val blockType = block.path("type").asText("")
+                        if (blockType != "collectionBlock" && blockType != "categoryCollectionBlock") continue
+                        for (item in block.path("items")) {
+                            val card = catalogCard(item, channel) ?: continue
+                            val slug = item.path("slug").asText("").ifBlank { item.path("url").asText("") }
+                            if (!shows.containsKey(slug)) shows[slug] = card
+                        }
                     }
                 }
                 val list = shows.values.toList()
-                if (list.isEmpty()) null else channel.label to list.take(80)
+                if (list.isEmpty()) null else channel.label to list
             }
         }.awaitAll().filterNotNull()
 

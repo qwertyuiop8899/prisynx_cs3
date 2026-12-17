@@ -312,10 +312,10 @@
       ]
     },
     {
-      "id": "prisynx-realtime",
-      "name": "🍰 Real Time",
-      "description": "Real Time, NOVE, DMAX e Food Network (Discovery Italia) HLS 1080p in italiano, puntate online ufficiali",
-      "version": "1.2.1",
+      "id": "prisynx-discoverychannel",
+      "name": "📺 Discovery Channel",
+      "description": "Real Time, NOVE, DMAX, Food Network e HGTV (Discovery Channel Italia) HLS 1080p in italiano, puntate online ufficiali",
+      "version": "1.2.3",
       "author": "PriSynx",
       "resources": [
         "stream"
@@ -328,7 +328,7 @@
         "series",
         "tv"
       ],
-      "filename": "providers/realtime.js",
+      "filename": "providers/discoverychannel.js",
       "enabled": true,
       "contentLanguage": [
         "it"

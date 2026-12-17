@@ -2,16 +2,16 @@ package prisynx.hub
 
 import com.lagradost.cloudstream3.HomePageList
 import kotlinx.coroutines.withTimeoutOrNull
-import prisynx.providers.RealtimeProvider
+import prisynx.providers.DiscoveryChannelProvider
 
 /**
- * Real Time / NOVE / DMAX / Food Network inside the hub. Discovery's Aurora
- * API has its own catalogue and page urls, so rows, search results and pages
- * are forwarded here. The provider is renamed "PriSynx" so every card and
- * episode it builds is routed back to the hub.
+ * Discovery Channel (Real Time, NOVE, DMAX, Food Network, HGTV) inside the hub.
+ * Discovery's Aurora API has its own catalogue and page urls, so rows, search
+ * results and pages are forwarded here. The provider is renamed "PriSynx" so
+ * every card and episode it builds is routed back to the hub.
  */
-object RealtimeHub {
-    val api: RealtimeProvider by lazy { RealtimeProvider().apply { name = "PriSynx" } }
+object DiscoveryChannelHub {
+    val api: DiscoveryChannelProvider by lazy { DiscoveryChannelProvider().apply { name = "PriSynx" } }
 
     private var cache: List<HomePageList> = emptyList()
     private var cachedAt = 0L
@@ -40,7 +40,7 @@ object RealtimeHub {
     fun visibleRows(rows: List<HomePageList>): List<HomePageList> =
         rows.filter { HubSettings.isRealtimeRowEnabled(key(it)) }
 
-    /** True for the native show/episode pages built by Real Time. */
+    /** True for the native show/episode pages built by Discovery Channel. */
     fun isNativeUrl(url: String): Boolean = api.ownsUrl(url)
 
     fun clearCache() {
