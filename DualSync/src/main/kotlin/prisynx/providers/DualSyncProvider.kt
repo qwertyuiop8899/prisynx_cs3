@@ -206,6 +206,28 @@ class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
         meta: MediaMeta,
         headers: Map<String, String>
     ): Encode? {
+        val opened = fetchServerNative(server, ref, headers)
+            ?: fetchServerEncDec(server, ref, meta, headers)
+            ?: return null
+        if (opened.path("status").asInt(0) !in 200..299) return null
+
+        val renditions = linkedMapOf<Int, String>()
+        opened.path("data").path("stream").forEach { stream ->
+            val playlist = stream.path("playlist").asText("")
+            if (playlist.isBlank()) return@forEach
+            resolvePlaylist(playlist, headers)?.forEach { (quality, url) ->
+                if (!renditions.containsKey(quality)) renditions[quality] = url
+            }
+        }
+        if (renditions.isEmpty()) return null
+        return Encode(server, headers, renditions)
+    }
+
+    private suspend fun fetchServerNative(
+        server: String,
+        ref: MediaRef,
+        headers: Map<String, String>
+    ): JsonNode? {
         val route = if (ref.isTv) "series" else "movie"
         val payload = linkedMapOf("tmdb" to ref.id.toString())
         if (ref.isTv) {
@@ -226,29 +248,140 @@ class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
                 data = null,
                 requestBody = sealed.body.toRequestBody("text/plain;charset=UTF-8".toMediaTypeOrNull()),
                 timeout = 20
-            ).body?.bytes() ?: ByteArray(0)
+            ).body.bytes()
         } catch (e: Exception) {
             return null
         }
         if (answer.size < 12 + 16) return null
-        val opened = try {
+        return try {
             val clear = openLumenGate(answer, sealed.s2cKey, sealed.ephemPub)
             json.readTree(clear)
         } catch (e: Exception) {
+            null
+        }
+    }
+
+    private suspend fun fetchServerEncDec(
+        server: String,
+        ref: MediaRef,
+        meta: MediaMeta,
+        headers: Map<String, String>
+    ): JsonNode? {
+        val params = linkedMapOf(
+            "title" to (meta.originalTitle.ifBlank { meta.title }),
+            "type" to if (ref.isTv) "series" else "movie",
+            "year" to (meta.year?.toString() ?: ""),
+            "imdb" to (meta.imdbId ?: ""),
+            "tmdb" to ref.id.toString(),
+            "server" to server
+        )
+        if (ref.isTv) {
+            params["season"] = (ref.season ?: 1).toString()
+            params["episode"] = (ref.episode ?: 1).toString()
+        }
+        val target = "https://api.wing.st/?" + params.entries.joinToString("&") {
+            "${it.key}=${pct(it.value)}"
+        }
+        val sealed = encCinejoy(target) ?: return null
+        val body = base64ToBytes(sealed.path("data").asText(""))
+        if (body.isEmpty()) return null
+        val answer = try {
+            net.post(
+                "https://api.wing.st/g",
+                headers = headers + mapOf("Content-Type" to "text/plain;charset=UTF-8"),
+                data = null,
+                requestBody = body.toRequestBody("text/plain;charset=UTF-8".toMediaTypeOrNull()),
+                timeout = 20
+            ).body.bytes()
+        } catch (e: Exception) {
             return null
         }
-        if (opened.path("status").asInt(0) !in 200..299) return null
+        if (answer.isEmpty()) return null
+        return decCinejoy(base64Url(answer), sealed.path("state"))
+    }
 
-        val renditions = linkedMapOf<Int, String>()
-        opened.path("data").path("stream").forEach { stream ->
-            val playlist = stream.path("playlist").asText("")
-            if (playlist.isBlank()) return@forEach
-            resolvePlaylist(playlist, headers)?.forEach { (quality, url) ->
-                if (!renditions.containsKey(quality)) renditions[quality] = url
+    private suspend fun encCinejoy(url: String): JsonNode? {
+        val text = try {
+            net.get(
+                "https://enc-dec.app/api/enc-cinejoy?url=${enc(url)}",
+                headers = mapOf("Accept" to "application/json"),
+                timeout = 12
+            ).text
+        } catch (e: Exception) {
+            return null
+        }
+        val root = runCatching { json.readTree(text) }.getOrNull() ?: return null
+        if (root.path("status").asInt(0) != 200) return null
+        return root.path("result").takeIf { it.has("data") && it.has("state") }
+    }
+
+    private suspend fun decCinejoy(text: String, state: JsonNode): JsonNode? {
+        val body = json.writeValueAsString(mapOf("text" to text, "state" to state))
+        val response = try {
+            net.post(
+                "https://enc-dec.app/api/dec-cinejoy",
+                headers = mapOf(
+                    "Content-Type" to "application/json",
+                    "Accept" to "application/json"
+                ),
+                data = null,
+                requestBody = body.toRequestBody("application/json".toMediaTypeOrNull()),
+                timeout = 12
+            ).text
+        } catch (e: Exception) {
+            return null
+        }
+        val root = runCatching { json.readTree(response) }.getOrNull() ?: return null
+        if (root.path("status").asInt(0) != 200) return null
+        return root.path("result")
+    }
+
+    private fun base64ToBytes(value: String): ByteArray {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val clean = value.replace('-', '+').replace('_', '/').filter { it in alphabet }
+        val out = ByteArray(clean.length * 3 / 4 + 3)
+        var buf = 0
+        var bits = 0
+        var n = 0
+        for (ch in clean) {
+            buf = ((buf shl 6) or alphabet.indexOf(ch)) and 0xffffff
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out[n++] = ((buf ushr bits) and 255).toByte()
             }
         }
-        if (renditions.isEmpty()) return null
-        return Encode(server, headers, renditions)
+        return out.copyOf(n)
+    }
+
+    private fun base64Url(bytes: ByteArray): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val out = StringBuilder()
+        var i = 0
+        while (i + 2 < bytes.size) {
+            val n = ((bytes[i].toInt() and 255) shl 16) or
+                ((bytes[i + 1].toInt() and 255) shl 8) or
+                (bytes[i + 2].toInt() and 255)
+            out.append(alphabet[(n ushr 18) and 63])
+            out.append(alphabet[(n ushr 12) and 63])
+            out.append(alphabet[(n ushr 6) and 63])
+            out.append(alphabet[n and 63])
+            i += 3
+        }
+        if (bytes.size - i == 1) {
+            val n = (bytes[i].toInt() and 255) shl 16
+            out.append(alphabet[(n ushr 18) and 63])
+            out.append(alphabet[(n ushr 12) and 63])
+            out.append("==")
+        } else if (bytes.size - i == 2) {
+            val n = ((bytes[i].toInt() and 255) shl 16) or
+                ((bytes[i + 1].toInt() and 255) shl 8)
+            out.append(alphabet[(n ushr 18) and 63])
+            out.append(alphabet[(n ushr 12) and 63])
+            out.append(alphabet[(n ushr 6) and 63])
+            out.append("=")
+        }
+        return out.toString().replace('+', '-').replace('/', '_').trimEnd('=')
     }
 
     // ------------------------------------------------------------ lumen-gate-v2
