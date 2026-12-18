@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
+import prisynx.providers.PaCC
 import prisynx.providers.VidxGo
 import com.fasterxml.jackson.databind.JsonNode
 import prisynx.providers.core.Kitsu
@@ -461,7 +462,7 @@ class PriSynxProvider : TmdbProvider("PriSynx", "https://www.themoviedb.org") {
     }
 
     override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
-        VidxGo.interceptorFor(extractorLink)
+        VidxGo.interceptorFor(extractorLink) ?: PaCC.interceptorFor(extractorLink)
 
     private companion object {
         const val SOURCE_TIMEOUT_MS = 60_000L

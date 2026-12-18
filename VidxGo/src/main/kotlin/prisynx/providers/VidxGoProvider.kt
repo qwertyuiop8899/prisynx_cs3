@@ -5,10 +5,13 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
+import prisynx.providers.core.HlsTokenRenewer
 import prisynx.providers.core.MediaMeta
 import prisynx.providers.core.MediaRef
 import prisynx.providers.core.TmdbProvider
@@ -79,29 +82,60 @@ object VidxGo {
         "DNT" to "1"
     )
 
-    private fun pageHeaders(episode: Boolean) = mapOf(
+    private fun pageHeaders(isTokenEndpoint: Boolean) = mapOf(
         "User-Agent" to UA,
-        "Accept" to if (episode) "application/json, */*" else
+        "Accept" to if (isTokenEndpoint) "application/json, text/plain, */*" else
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
         "Referer" to "$BASE/",
-        "Sec-Fetch-Dest" to if (episode) "empty" else "iframe",
-        "Sec-Fetch-Mode" to if (episode) "cors" else "navigate",
-        "Sec-Fetch-Site" to "cross-site",
+        "Sec-Fetch-Dest" to if (isTokenEndpoint) "empty" else "iframe",
+        "Sec-Fetch-Mode" to if (isTokenEndpoint) "cors" else "navigate",
+        "Sec-Fetch-Site" to if (isTokenEndpoint) "same-origin" else "cross-site",
         "Cache-Control" to "no-cache",
         "Pragma" to "no-cache",
         "DNT" to "1"
-    )
+    ).let { base ->
+        if (isTokenEndpoint) base + ("Origin" to BASE) else base
+    }
 
     suspend fun resolvePlaylist(target: String): String? {
-        val response = try {
-            net.get(target, headers = pageHeaders(target.contains("/t/")), timeout = 15, cacheTime = 0)
-        } catch (e: Exception) {
-            return null
+        val primary = fetchPlaylist(target)
+        if (primary != null) return primary
+        // For movies, fall back between HTML page (/0137523) and JSON token endpoint (/t/0137523).
+        val movieId = Regex("^${Regex.escape(BASE)}/(\\d+)$").find(target)?.groupValues?.get(1)
+        if (movieId != null) {
+            return fetchPlaylist("$BASE/t/$movieId")
         }
-        if (response.code !in 200..299) return null
-        val body = response.text
-        return (fromJson(body) ?: fromHtml(body))?.takeIf { it.startsWith("http") }
+        return null
+    }
+
+    private suspend fun fetchPlaylist(target: String): String? {
+        val isToken = target.contains("/t/")
+        val headers = pageHeaders(isToken)
+        for (attempt in 0..1) {
+            val response = try {
+                net.get(target, headers = headers, timeout = 15, cacheTime = 0)
+            } catch (e: Exception) {
+                if (attempt == 0) {
+                    delay(500)
+                    continue
+                }
+                return null
+            }
+            if (response.code in setOf(429, 502, 503, 504) && attempt == 0) {
+                delay(500)
+                continue
+            }
+            if (response.code !in 200..299) return null
+            val body = response.text
+            return (fromJson(body) ?: fromHtml(body))?.takeIf { it.startsWith("http") }
+        }
+        return null
+    }
+
+    fun tokenExpiryMs(url: HttpUrl): Long? {
+        val raw = url.queryParameter("e")?.toLongOrNull() ?: return null
+        return if (raw in 1_000_000_000L..9_999_999_999L) raw * 1000L else raw
     }
 
     private fun clean(url: String) = url.replace("\\/", "/").replace("\\", "")
@@ -141,12 +175,13 @@ object VidxGo {
         return try {
             HlsTokenRenewer(
                 initialUrl = link.url,
-                renew = { runBlocking { withTimeout(15_000L) { resolvePlaylist(target) } } },
+                renew = { runBlocking { withTimeout(20_000L) { resolvePlaylist(target) } } },
                 fetch = { url ->
                     val request = Request.Builder().url(url)
                     link.headers.forEach { (k, v) -> request.header(k, v) }
                     client.newCall(request.header("Cache-Control", "no-cache").build()).execute()
-                }
+                },
+                expiryOf = ::tokenExpiryMs
             )
         } catch (e: Exception) {
             null
