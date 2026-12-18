@@ -26,11 +26,25 @@ import prisynx.providers.core.vixDelayedTracks
 import prisynx.providers.core.vixEnglishAudio
 import prisynx.providers.core.vixMedia
 import prisynx.providers.core.vixSubtitles
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
- * DualSync: 4K/1080p video from Cinejoy (decoded through enc-dec.app) with the
- * Italian VixSrc audio track, delivered as one HLS master. The master is
- * served from loopback HTTP because CloudStream's HLS stack has no data: support.
+ * DualSync: 4K/1080p video from Cinejoy (native pure-Kotlin lumen-gate-v2
+ * P-256 ECDH + HKDF-SHA256 + AES-256-GCM, zero enc-dec.app/WASM dependency)
+ * with the Italian VixSrc audio track, delivered as one HLS master. The master
+ * is served from loopback HTTP because CloudStream's HLS stack has no data: support.
  * A plain video-only rendition is emitted as a fallback.
  */
 class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
@@ -192,40 +206,38 @@ class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
         meta: MediaMeta,
         headers: Map<String, String>
     ): Encode? {
-        val params = linkedMapOf(
-            "title" to (meta.originalTitle.ifBlank { meta.title }),
-            "type" to if (ref.isTv) "series" else "movie",
-            "year" to (meta.year?.toString() ?: ""),
-            "imdb" to (meta.imdbId ?: ""),
-            "tmdb" to ref.id.toString(),
-            "server" to server
-        )
+        val route = if (ref.isTv) "series" else "movie"
+        val payload = linkedMapOf("tmdb" to ref.id.toString())
         if (ref.isTv) {
-            params["season"] = (ref.season ?: 1).toString()
-            params["episode"] = (ref.episode ?: 1).toString()
+            payload["season"] = (ref.season ?: 1).toString()
+            payload["episode"] = (ref.episode ?: 1).toString()
         }
-        val target = "https://api.wing.st/?" + params.entries.joinToString("&") {
-            "${it.key}=${pct(it.value)}"
+        val requestJson = json.writeValueAsString(mapOf("path" to "/$server/$route", "payload" to payload))
+            .toByteArray(Charsets.UTF_8)
+        val sealed = try {
+            sealLumenGate(requestJson)
+        } catch (e: Exception) {
+            return null
         }
-        val sealed = encCinejoy(target) ?: return null
-        val body = base64ToBytes(sealed.path("data").asText(""))
-        if (body.isEmpty()) return null
         val answer = try {
             net.post(
                 "https://api.wing.st/g",
                 headers = headers + mapOf("Content-Type" to "text/plain;charset=UTF-8"),
                 data = null,
-                requestBody = body.toRequestBody("text/plain;charset=UTF-8".toMediaTypeOrNull()),
+                requestBody = sealed.body.toRequestBody("text/plain;charset=UTF-8".toMediaTypeOrNull()),
                 timeout = 20
             ).body?.bytes() ?: ByteArray(0)
         } catch (e: Exception) {
             return null
         }
-        if (answer.isEmpty()) return null
-        val opened = decCinejoy(
-            base64Url(answer),
-            sealed.path("state")
-        ) ?: return null
+        if (answer.size < 12 + 16) return null
+        val opened = try {
+            val clear = openLumenGate(answer, sealed.s2cKey, sealed.ephemPub)
+            json.readTree(clear)
+        } catch (e: Exception) {
+            return null
+        }
+        if (opened.path("status").asInt(0) !in 200..299) return null
 
         val renditions = linkedMapOf<Int, String>()
         opened.path("data").path("stream").forEach { stream ->
@@ -239,40 +251,112 @@ class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
         return Encode(server, headers, renditions)
     }
 
-    private suspend fun encCinejoy(url: String): JsonNode? {
-        val text = try {
-            net.get(
-                "https://enc-dec.app/api/enc-cinejoy?url=${enc(url)}",
-                headers = mapOf("Accept" to "application/json"),
-                timeout = 20
-            ).text
-        } catch (e: Exception) {
-            return null
-        }
-        val root = runCatching { json.readTree(text) }.getOrNull() ?: return null
-        if (root.path("status").asInt(0) != 200) return null
-        return root.path("result").takeIf { it.has("data") && it.has("state") }
+    // ------------------------------------------------------------ lumen-gate-v2
+
+    private class SealedRequest(
+        val body: ByteArray,
+        val s2cKey: ByteArray,
+        val ephemPub: ByteArray
+    )
+
+    private fun sealLumenGate(plaintext: ByteArray): SealedRequest {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"))
+        val keyPair = kpg.generateKeyPair()
+        val ephemPubKey = keyPair.public as ECPublicKey
+        val ephemPub = encodeUncompressedP256(ephemPubKey)
+
+        val serverPoint = ECPoint(
+            BigInteger(1, SERVER_PUB_BYTES, 1, 32),
+            BigInteger(1, SERVER_PUB_BYTES, 33, 32)
+        )
+        val serverPubKey = KeyFactory.getInstance("EC")
+            .generatePublic(ECPublicKeySpec(serverPoint, ephemPubKey.params))
+
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(keyPair.private)
+        ka.doPhase(serverPubKey, true)
+        val shared = ka.generateSecret()
+
+        val c2sKey = hkdfSha256(shared, ephemPub, C2S_INFO, 32)
+        val s2cKey = hkdfSha256(shared, ephemPub, S2C_INFO, 32)
+
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(c2sKey, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(lumenAad(dir = 1, keyId = KEY_ID, ephemPub = ephemPub))
+        val ct = cipher.doFinal(plaintext)
+
+        val body = ByteArray(2 + ephemPub.size + iv.size + ct.size)
+        body[0] = PROTO_VERSION
+        body[1] = KEY_ID
+        System.arraycopy(ephemPub, 0, body, 2, ephemPub.size)
+        System.arraycopy(iv, 0, body, 2 + ephemPub.size, iv.size)
+        System.arraycopy(ct, 0, body, 2 + ephemPub.size + iv.size, ct.size)
+        return SealedRequest(body, s2cKey, ephemPub)
     }
 
-    private suspend fun decCinejoy(text: String, state: JsonNode): JsonNode? {
-        val body = json.writeValueAsString(mapOf("text" to text, "state" to state))
-        val response = try {
-            net.post(
-                "https://enc-dec.app/api/dec-cinejoy",
-                headers = mapOf(
-                    "Content-Type" to "application/json",
-                    "Accept" to "application/json"
-                ),
-                data = null,
-                requestBody = body.toRequestBody("application/json".toMediaTypeOrNull()),
-                timeout = 20
-            ).text
-        } catch (e: Exception) {
-            return null
+    private fun openLumenGate(encrypted: ByteArray, s2cKey: ByteArray, ephemPub: ByteArray): ByteArray {
+        val iv = encrypted.copyOfRange(0, 12)
+        val ct = encrypted.copyOfRange(12, encrypted.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(s2cKey, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(lumenAad(dir = 2, keyId = KEY_ID, ephemPub = ephemPub))
+        return cipher.doFinal(ct)
+    }
+
+    private fun lumenAad(dir: Byte, keyId: Byte, ephemPub: ByteArray): ByteArray {
+        val out = ByteArray(PROTO_LABEL.size + 3 + ephemPub.size)
+        System.arraycopy(PROTO_LABEL, 0, out, 0, PROTO_LABEL.size)
+        out[PROTO_LABEL.size] = 0
+        out[PROTO_LABEL.size + 1] = dir
+        out[PROTO_LABEL.size + 2] = keyId
+        System.arraycopy(ephemPub, 0, out, PROTO_LABEL.size + 3, ephemPub.size)
+        return out
+    }
+
+    private fun encodeUncompressedP256(key: ECPublicKey): ByteArray {
+        val out = ByteArray(65)
+        out[0] = 0x04
+        val x = toFixed32(key.w.affineX)
+        val y = toFixed32(key.w.affineY)
+        System.arraycopy(x, 0, out, 1, 32)
+        System.arraycopy(y, 0, out, 33, 32)
+        return out
+    }
+
+    private fun toFixed32(v: BigInteger): ByteArray {
+        val raw = v.toByteArray()
+        if (raw.size == 32) return raw
+        val out = ByteArray(32)
+        if (raw.size > 32) {
+            System.arraycopy(raw, raw.size - 32, out, 0, 32)
+        } else {
+            System.arraycopy(raw, 0, out, 32 - raw.size, raw.size)
         }
-        val root = runCatching { json.readTree(response) }.getOrNull() ?: return null
-        if (root.path("status").asInt(0) != 200) return null
-        return root.path("result")
+        return out
+    }
+
+    private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(salt, "HmacSHA256"))
+        val prk = mac.doFinal(ikm)
+        mac.init(SecretKeySpec(prk, "HmacSHA256"))
+        val out = ByteArray(length)
+        var t = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < length) {
+            mac.update(t)
+            mac.update(info)
+            mac.update(counter.toByte())
+            t = mac.doFinal()
+            val copy = minOf(t.size, length - offset)
+            System.arraycopy(t, 0, out, offset, copy)
+            offset += copy
+            counter++
+        }
+        return out
     }
 
     private suspend fun resolvePlaylist(
@@ -310,53 +394,17 @@ class DualSyncProvider : TmdbProvider("DualSync", "https://cinejoy.pk") {
         return found.mapValues { it.value.second }
     }
 
-    // ------------------------------------------------------------ base64
+    // ------------------------------------------------------------ constants
 
-    private fun base64ToBytes(value: String): ByteArray {
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        val clean = value.replace('-', '+').replace('_', '/').filter { it in alphabet }
-        val out = ByteArray(clean.length * 3 / 4 + 3)
-        var buf = 0
-        var bits = 0
-        var n = 0
-        for (ch in clean) {
-            buf = ((buf shl 6) or alphabet.indexOf(ch)) and 0xffffff
-            bits += 6
-            if (bits >= 8) {
-                bits -= 8
-                out[n++] = ((buf ushr bits) and 255).toByte()
-            }
-        }
-        return out.copyOf(n)
-    }
-
-    private fun base64Url(bytes: ByteArray): String {
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        val out = StringBuilder()
-        var i = 0
-        while (i + 2 < bytes.size) {
-            val n = ((bytes[i].toInt() and 255) shl 16) or
-                ((bytes[i + 1].toInt() and 255) shl 8) or
-                (bytes[i + 2].toInt() and 255)
-            out.append(alphabet[(n ushr 18) and 63])
-            out.append(alphabet[(n ushr 12) and 63])
-            out.append(alphabet[(n ushr 6) and 63])
-            out.append(alphabet[n and 63])
-            i += 3
-        }
-        if (bytes.size - i == 1) {
-            val n = (bytes[i].toInt() and 255) shl 16
-            out.append(alphabet[(n ushr 18) and 63])
-            out.append(alphabet[(n ushr 12) and 63])
-            out.append("==")
-        } else if (bytes.size - i == 2) {
-            val n = ((bytes[i].toInt() and 255) shl 16) or
-                ((bytes[i + 1].toInt() and 255) shl 8)
-            out.append(alphabet[(n ushr 18) and 63])
-            out.append(alphabet[(n ushr 12) and 63])
-            out.append(alphabet[(n ushr 6) and 63])
-            out.append("=")
-        }
-        return out.toString().replace('+', '-').replace('/', '_').trimEnd('=')
+    private companion object {
+        const val PROTO_VERSION: Byte = 2
+        const val KEY_ID: Byte = 2
+        val PROTO_LABEL = "lumen-gate-v2".toByteArray(Charsets.UTF_8)
+        val C2S_INFO = "lumen-gate-v2|c2s".toByteArray(Charsets.UTF_8)
+        val S2C_INFO = "lumen-gate-v2|s2c".toByteArray(Charsets.UTF_8)
+        val SERVER_PUB_BYTES = (
+            "045c88a0ae33c683a4872590b04b22f4774a4fe1c6ecf74785c74a919a71207c" +
+                "a94f9e6b5a7854c3aa3b44ee46bc444fea694b9f23bcd80f864ecbef48c1ef6e14"
+            ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     }
 }
