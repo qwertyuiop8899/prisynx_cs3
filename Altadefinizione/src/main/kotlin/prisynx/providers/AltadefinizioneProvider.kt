@@ -18,7 +18,7 @@ import prisynx.providers.core.urlOf
  */
 class AltadefinizioneProvider : TmdbProvider("Altadefinizione", "https://altastreaming.duckdns.org") {
     private val ownCookie =
-        "sid=63eb86ff548cc0d81c89eb328993d91a3e776a7f2ea9d0d65d2d975462bd01d3"
+        "sid=792f037704b97c9a9eeec018c164add1cefb56aacbd4c96e1b505ca3e5219a9f; af_did=026776b0fec9e0f487a64f478e53315e5a18; __Secure-af_org_synced_v1=b48c94e8d250dfb6379f866c62cda3fedcbfa6b148a4e9de571c236bc59fb030"
 
     override suspend fun resolve(
         ref: MediaRef,
