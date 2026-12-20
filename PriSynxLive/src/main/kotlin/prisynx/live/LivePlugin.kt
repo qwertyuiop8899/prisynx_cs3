@@ -15,6 +15,7 @@ class LivePlugin : Plugin() {
         registerMainAPI(MatchoraProvider())
         registerMainAPI(StreamFreeProvider())
         registerMainAPI(Fctv33Provider())
+        registerMainAPI(SportsOnlineProvider())
         openSettings = { ctx -> LiveSettingsDialog.show(ctx) }
     }
 }
