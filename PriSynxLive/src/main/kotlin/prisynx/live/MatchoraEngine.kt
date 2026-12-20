@@ -31,8 +31,9 @@ import java.util.zip.Inflater
  *
  * Supported stream types:
  * 1. Matchora (`/embed/channel/<id>` and `/embed/match/<id>`): HLS with fake-PNG
- *    segments (`iTXt` `payload-*`, zlib, Base64). [MatchoraInterceptor] unwraps every
- *    segment on the fly into clean MPEG-TS and renews expired playlist tokens.
+ *    segments (legacy `iTXt` `payload-*` or `MOPX` RGB pixels inside `IDAT`).
+ *    [MatchoraInterceptor] unwraps every segment on the fly into clean MPEG-TS
+ *    and renews expired playlist tokens.
  * 2. `_econfig` embeds (`ordernap.net`, `sportsonliine`/`dyntiptoe`, etc.): Base64-scrambled
  *    JSON containing a direct plain MPEG-TS `.m3u8` (6h token, no interceptor needed).
  * 3. WideIPTV / hesgoalsss (`wideiptv.top/player/<slug>`): plain HLS with a 5-minute
@@ -40,7 +41,10 @@ import java.util.zip.Inflater
  * 4. Direct `.m3u8` embeds (e.g. Rai 1 / Rai 2).
  */
 object MatchoraEngine {
-    const val HTSPORT_BASE = "https://htsport.me"
+    const val HTSPORT_BASE = "https://htsport.xyz"
+    val HTSPORT_MIRRORS = listOf("https://htsport.xyz", "https://htsport.org")
+    @Volatile
+    private var activeHtBase: String = HTSPORT_BASE
     const val MATCHORA_BASE = "https://matchora.pro"
     const val WIDEIPTV_BASE = "https://wideiptv.top"
     const val DATA_PREFIX = "prisynx:matchora:"
@@ -413,12 +417,26 @@ object MatchoraEngine {
 
     // ── HTSport scraping ────────────────────────────────────────────────────────
 
+    private fun fetchHtText(path: String): Pair<String, String>? {
+        val clean = path.trimStart('/')
+        val ordered = (listOf(activeHtBase) + HTSPORT_MIRRORS).distinct()
+        for (base in ordered) {
+            val url = if (clean.isEmpty()) "$base/" else "$base/$clean"
+            val html = getText(url, if (clean.isEmpty()) emptyMap() else mapOf("Referer" to "$base/"))
+            if (!html.isNullOrBlank()) {
+                activeHtBase = base
+                return base to html
+            }
+        }
+        return null
+    }
+
     suspend fun fetchHtHome(): HtHome = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         htCache?.takeIf { now - it.first < 90_000L }?.let { return@withContext it.second }
 
-        val html = getText("$HTSPORT_BASE/") ?: return@withContext htCache?.second ?: HtHome(emptyList(), emptyList())
-        val doc = Jsoup.parse(html, "$HTSPORT_BASE/")
+        val (base, html) = fetchHtText("") ?: return@withContext htCache?.second ?: HtHome(emptyList(), emptyList())
+        val doc = Jsoup.parse(html, "$base/")
         val channels = mutableListOf<HtLink>()
         val matches = mutableListOf<HtMatch>()
         var currentCategory = "Sport"
@@ -480,9 +498,9 @@ object MatchoraEngine {
         val now = System.currentTimeMillis()
         htPageCache[clean]?.takeIf { now - it.first < 10 * 60_000L }?.let { return@withContext it.second }
 
-        val pageUrl = "$HTSPORT_BASE/$clean"
-        val html = getText(pageUrl, mapOf("Referer" to "$HTSPORT_BASE/"))
+        val (base, html) = fetchHtText(clean)
             ?: return@withContext ResolvedHtPage()
+        val pageUrl = "$base/$clean"
 
         // 1. Matchora channel or match embed on any TLD (.pro, .st, .to, ...)
         Regex("""matchora\.[a-z0-9.-]+/embed/channel/(\d+)""", RegexOption.IGNORE_CASE)
@@ -770,16 +788,40 @@ object MatchoraEngine {
         }
 
         val parts = ArrayList<PngPart>(64)
+        val idat = ByteArrayOutputStream()
+        var pngW = 0
+        var pngH = 0
+        var pngColorType = -1
+        var pngHeaderOk = false
         var off = 8
         while (off + 12 <= buf.size) {
             val lenL = readUInt32BE(buf, off)
             if (lenL < 0 || off + 12L + lenL > buf.size) break
             val len = lenL.toInt()
-            if (buf[off + 4] == 'I'.code.toByte() && buf[off + 5] == 'E'.code.toByte() &&
-                buf[off + 6] == 'N'.code.toByte() && buf[off + 7] == 'D'.code.toByte()
+            val c0 = buf[off + 4]
+            val c1 = buf[off + 5]
+            val c2 = buf[off + 6]
+            val c3 = buf[off + 7]
+            if (c0 == 'I'.code.toByte() && c1 == 'E'.code.toByte() &&
+                c2 == 'N'.code.toByte() && c3 == 'D'.code.toByte()
             ) break
-            if (buf[off + 4] == 'i'.code.toByte() && buf[off + 5] == 'T'.code.toByte() &&
-                buf[off + 6] == 'X'.code.toByte() && buf[off + 7] == 't'.code.toByte()
+            if (c0 == 'I'.code.toByte() && c1 == 'H'.code.toByte() &&
+                c2 == 'D'.code.toByte() && c3 == 'R'.code.toByte() && len >= 13
+            ) {
+                val s = off + 8
+                pngW = readUInt32BE(buf, s).toInt()
+                pngH = readUInt32BE(buf, s + 4).toInt()
+                val bitDepth = buf[s + 8].toInt() and 0xFF
+                pngColorType = buf[s + 9].toInt() and 0xFF
+                val interlace = buf[s + 12].toInt() and 0xFF
+                pngHeaderOk = pngW > 0 && pngH > 0 && bitDepth == 8 && interlace == 0 &&
+                    (pngColorType == 2 || pngColorType == 6)
+            } else if (c0 == 'I'.code.toByte() && c1 == 'D'.code.toByte() &&
+                c2 == 'A'.code.toByte() && c3 == 'T'.code.toByte()
+            ) {
+                idat.write(buf, off + 8, len)
+            } else if (c0 == 'i'.code.toByte() && c1 == 'T'.code.toByte() &&
+                c2 == 'X'.code.toByte() && c3 == 't'.code.toByte()
             ) {
                 val dataStart = off + 8
                 val dataEnd = dataStart + len
@@ -809,7 +851,12 @@ object MatchoraEngine {
             off += 12 + len
         }
 
-        if (parts.isEmpty()) return buf
+        if (parts.isEmpty()) {
+            if (pngHeaderOk && idat.size() > 0) {
+                unwrapMopxPng(idat.toByteArray(), pngW, pngH, pngColorType)?.let { return it }
+            }
+            return buf
+        }
         val selected = parts.filter { it.isPayload }.ifEmpty { parts }.sortedBy { it.idx }
         val b64Out = ByteArrayOutputStream(buf.size + buf.size / 3)
         for (p in selected) {
@@ -828,6 +875,81 @@ object MatchoraEngine {
         if (ts.isNotEmpty() && ts[0] == 0x47.toByte()) return ts
         val tsOff = findTsOffset(ts)
         return if (tsOff >= 0) ts.copyOfRange(tsOff, ts.size) else buf
+    }
+
+    /**
+     * Decodes Matchora's pixel-packed PNG segments ("MOPX" magic + uint32 length +
+     * sha256 + MPEG-TS payload stored in RGB bytes inside IDAT chunks).
+     */
+    private fun unwrapMopxPng(compressedIdat: ByteArray, w: Int, h: Int, colorType: Int): ByteArray? {
+        val rawOut = ByteArrayOutputStream(w * h * (if (colorType == 2) 3 else 4) + h)
+        if (!inflateInto(compressedIdat, 0, compressedIdat.size, rawOut)) return null
+        val r = rawOut.toByteArray()
+        val bpp = if (colorType == 2) 3 else 4
+        val st = w * bpp
+        if (r.size < h * (st + 1)) return null
+
+        var prev = ByteArray(st)
+        var cur = ByteArray(st)
+        val out = ByteArray(w * h * 3)
+        var o = 0
+        for (y in 0 until h) {
+            val rb = y * (st + 1) + 1
+            val f = r[rb - 1].toInt() and 0xFF
+            System.arraycopy(r, rb, cur, 0, st)
+            when (f) {
+                0 -> Unit
+                1 -> for (x in bpp until st) {
+                    cur[x] = ((cur[x].toInt() and 0xFF) + (cur[x - bpp].toInt() and 0xFF)).toByte()
+                }
+                2 -> for (x in 0 until st) {
+                    cur[x] = ((cur[x].toInt() and 0xFF) + (prev[x].toInt() and 0xFF)).toByte()
+                }
+                3 -> for (x in 0 until st) {
+                    val a = if (x >= bpp) cur[x - bpp].toInt() and 0xFF else 0
+                    val b = prev[x].toInt() and 0xFF
+                    cur[x] = ((cur[x].toInt() and 0xFF) + ((a + b) ushr 1)).toByte()
+                }
+                4 -> for (x in 0 until st) {
+                    val a = if (x >= bpp) cur[x - bpp].toInt() and 0xFF else 0
+                    val b = prev[x].toInt() and 0xFF
+                    val c = if (x >= bpp) prev[x - bpp].toInt() and 0xFF else 0
+                    val p = a + b - c
+                    val pa = if (p > a) p - a else a - p
+                    val pb = if (p > b) p - b else b - p
+                    val pc = if (p > c) p - c else c - p
+                    val pred = if (pa <= pb && pa <= pc) a else if (pb <= pc) b else c
+                    cur[x] = ((cur[x].toInt() and 0xFF) + pred).toByte()
+                }
+                else -> return null
+            }
+            if (bpp == 3) {
+                System.arraycopy(cur, 0, out, o, st)
+                o += st
+            } else {
+                var x = 0
+                while (x < st) {
+                    out[o++] = cur[x]
+                    out[o++] = cur[x + 1]
+                    out[o++] = cur[x + 2]
+                    x += 4
+                }
+            }
+            val tmp = prev
+            prev = cur
+            cur = tmp
+        }
+
+        if (out.size < 40 || out[0] != 77.toByte() || out[1] != 79.toByte() ||
+            out[2] != 80.toByte() || out[3] != 88.toByte()
+        ) return null
+        val lenL = readUInt32BE(out, 4)
+        if (lenL <= 0 || 40L + lenL > out.size) return null
+        val len = lenL.toInt()
+        val body = out.copyOfRange(40, 40 + len)
+        if (body.isNotEmpty() && body[0] == 0x47.toByte()) return body
+        val tsOff = findTsOffset(body)
+        return if (tsOff >= 0) body.copyOfRange(tsOff, body.size) else null
     }
 
     // ── CloudStream video interceptors ──────────────────────────────────────────
