@@ -104,6 +104,17 @@ object LiveSettings {
         get() = bool("mx_it_channels", true)
         set(v) = setBool("mx_it_channels", v)
 
+    // ── SportsOnline ──
+    var soItalian: Boolean
+        get() = bool("so_italian", true)
+        set(v) = setBool("so_italian", v)
+    var soAllDays: Boolean
+        get() = bool("so_all_days", true)
+        set(v) = setBool("so_all_days", v)
+    var soChannels247: Boolean
+        get() = bool("so_channels_247", true)
+        set(v) = setBool("so_channels_247", v)
+
     // ── FCTV33 ──
     const val DEFAULT_FCTV33_HOST = "www.fctv33go.skin"
 

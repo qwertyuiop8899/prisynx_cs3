@@ -18,6 +18,7 @@ object LiveSettingsDialog {
             "🏆 Partite.cc: campionati",
             "📺 Partite.cc: canali TV",
             "📡 HTSport: sezioni",
+            "⚡ SportsOnline: sezioni",
             "🌐 FCTV33: dominio"
         )
         AlertDialog.Builder(ctx)
@@ -31,7 +32,8 @@ object LiveSettingsDialog {
                     4 -> leagueGroups(ctx, PartiteCatalog.leagues)
                     5 -> channelGroups(ctx, PartiteCatalog.channels)
                     6 -> mxSections(ctx)
-                    7 -> fctv33HostDialog(ctx)
+                    7 -> soSections(ctx)
+                    8 -> fctv33HostDialog(ctx)
                 }
             }
             .setNegativeButton("Chiudi", null)
@@ -181,6 +183,30 @@ object LiveSettingsDialog {
                     2 -> LiveSettings.mxHtMatches = on
                     3 -> LiveSettings.mxSchedule = on
                     else -> LiveSettings.mxItChannels = on
+                }
+            }
+            .setPositiveButton("OK") { _, _ -> show(ctx) }
+            .show()
+    }
+
+    private fun soSections(ctx: Context) {
+        val labels = arrayOf(
+            "🇮🇹 Sport in Italiano",
+            "📅 Eventi per giorno (tutte le lingue)",
+            "📺 Canali 24/7"
+        )
+        val checked = booleanArrayOf(
+            LiveSettings.soItalian,
+            LiveSettings.soAllDays,
+            LiveSettings.soChannels247
+        )
+        AlertDialog.Builder(ctx)
+            .setTitle("Sezioni SportsOnline")
+            .setMultiChoiceItems(labels, checked) { _, i, on ->
+                when (i) {
+                    0 -> LiveSettings.soItalian = on
+                    1 -> LiveSettings.soAllDays = on
+                    else -> LiveSettings.soChannels247 = on
                 }
             }
             .setPositiveButton("OK") { _, _ -> show(ctx) }

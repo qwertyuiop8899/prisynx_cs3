@@ -192,15 +192,17 @@ class SportsOnlineProvider : MainAPI() {
         val (events, channels247) = fetchSchedule()
         val rows = mutableListOf<HomePageList>()
         val itaEvents = events.filter { ev -> ev.links.any { it.isItalian } }
-        if (itaEvents.isNotEmpty()) {
+        if (LiveSettings.soItalian && itaEvents.isNotEmpty()) {
             rows += HomePageList("🇮🇹 Sport in Italiano (SportsOnline)", itaEvents.map(::card), false)
         }
-        events.groupBy { it.day }.forEach { (day, list) ->
-            if (list.isNotEmpty()) {
-                rows += HomePageList("📅 $day (SportsOnline)", list.map(::card), false)
+        if (LiveSettings.soAllDays) {
+            events.groupBy { it.day }.forEach { (day, list) ->
+                if (list.isNotEmpty()) {
+                    rows += HomePageList("📅 $day (SportsOnline)", list.map(::card), false)
+                }
             }
         }
-        if (channels247.isNotEmpty()) {
+        if (LiveSettings.soChannels247 && channels247.isNotEmpty()) {
             rows += HomePageList("📺 Canali 24/7 (SportsOnline)", channels247.map(::card), false)
         }
         return newHomePageResponse(rows, false)
