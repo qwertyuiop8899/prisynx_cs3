@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
  * Embedded loopback HTTP server on a fixed origin (127.0.0.1:18765) so:
  * - EmulatorJS IndexedDB saves stay bound to the same origin across app restarts.
  * - Remote ROMs / BIOS files download once into cacheDir and bypass CORS.
- * - Persistent `.state` / `.srm` snapshots can also be backed up into filesDir/saves.
+ * - Full HEAD support ensures EmulatorJS preflight checks work accurately.
+ * - ROM/BIOS URLs preserve exact filenames in path for FBNeo/MAME detection.
  */
 object LocalGameServer {
     private const val PREFERRED_PORT = 18765
@@ -40,6 +41,9 @@ object LocalGameServer {
 
     @Volatile
     var gamesProvider: (() -> List<GameItem>)? = null
+
+    @Volatile
+    var onReloadCatalog: (() -> Unit)? = null
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -87,7 +91,7 @@ object LocalGameServer {
     fun emulatorUrl(game: GameItem): String {
         val base = ensureStarted()
         if (game.builtin == "menu") return "$base/menu.html"
-        if (!game.builtin.isNullOrBlank()) return "$base/builtin/${enc(game.builtin)}.html"
+        if (!game.builtin.isNullOrBlank()) return "$base/builtin/${encPathSeg(game.builtin)}.html"
         val q = buildString {
             append("id=").append(enc(game.id))
             append("&core=").append(enc(game.core))
@@ -96,7 +100,6 @@ object LocalGameServer {
             if (!game.biosUrl.isNullOrBlank()) {
                 append("&bios=").append(enc(game.biosUrl))
             }
-            append("&touch=").append(if (GamesSettings.showTouchControls) "1" else "0")
         }
         return "$base/emulator.html?$q"
     }
@@ -111,6 +114,7 @@ object LocalGameServer {
                 val parts = requestLine.split(' ')
                 if (parts.size < 2) return
                 val method = parts[0].uppercase()
+                val isHead = method == "HEAD"
                 val target = parts[1]
 
                 var contentLength = 0
@@ -128,62 +132,116 @@ object LocalGameServer {
                 when {
                     path == "/menu.html" -> sendBytes(
                         out, 200, "text/html; charset=utf-8",
-                        ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8)
+                        ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8), headOnly = isHead
                     )
                     path == "/api/games" -> {
+                        if (query["refresh"] == "1") onReloadCatalog?.invoke()
                         val json = buildGamesJson(gamesProvider?.invoke().orEmpty())
-                        sendBytes(out, 200, "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+                        sendBytes(
+                            out, 200, "application/json; charset=utf-8",
+                            json.toByteArray(Charsets.UTF_8), headOnly = isHead
+                        )
+                    }
+                    path == "/api/settings" -> handleSettingsApi(method, input, contentLength, out, isHead)
+                    path == "/api/cache/clear" -> {
+                        GamesSettings.clearRomCache()
+                        sendBytes(
+                            out, 200, "application/json; charset=utf-8",
+                            buildSettingsJson().toByteArray(Charsets.UTF_8), headOnly = isHead
+                        )
+                    }
+                    path.startsWith("/game/") -> {
+                        val id = path.removePrefix("/game/").trimEnd('/').trim()
+                        val game = gamesProvider?.invoke()?.firstOrNull { it.id == id }
+                        if (id == "builtin_menu") {
+                            sendBytes(
+                                out, 200, "text/html; charset=utf-8",
+                                ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8), headOnly = isHead
+                            )
+                        } else if (game != null && !game.builtin.isNullOrBlank()) {
+                            val html = BuiltinGamesHtml.byId(game.builtin)
+                            if (html != null) {
+                                sendBytes(
+                                    out, 200, "text/html; charset=utf-8",
+                                    decorateBuiltinHtml(html, GamesSettings.touchStyle).toByteArray(Charsets.UTF_8),
+                                    headOnly = isHead
+                                )
+                            } else {
+                                sendBytes(out, 404, "text/plain; charset=utf-8", "Game not found".toByteArray(), headOnly = isHead)
+                            }
+                        } else if (game != null) {
+                            val html = buildEmulatorHtml(
+                                id = game.id,
+                                core = game.core,
+                                name = game.title,
+                                romUrl = game.romUrl,
+                                biosUrl = game.biosUrl.orEmpty(),
+                                touchStyle = GamesSettings.touchStyle
+                            )
+                            sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
+                        } else {
+                            sendBytes(out, 404, "text/plain; charset=utf-8", "Game not found".toByteArray(), headOnly = isHead)
+                        }
                     }
                     path.startsWith("/builtin/") -> {
                         val id = path.removePrefix("/builtin/").removeSuffix(".html")
-                        val html = BuiltinGamesHtml.byId(id)
-                        if (html == null) {
-                            sendBytes(out, 404, "text/plain; charset=utf-8", "Game not found".toByteArray())
+                        val raw = BuiltinGamesHtml.byId(id)
+                        if (raw == null) {
+                            sendBytes(out, 404, "text/plain; charset=utf-8", "Game not found".toByteArray(), headOnly = isHead)
                         } else {
-                            sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                            val touch = query["touch"]?.takeIf { it in GamesSettings.VALID_TOUCH_STYLES }
+                                ?: GamesSettings.touchStyle
+                            val html = decorateBuiltinHtml(raw, touch)
+                            sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
                         }
                     }
                     path.startsWith("/poster/") && path.endsWith(".svg") -> {
                         val slug = path.removePrefix("/poster/").removeSuffix(".svg")
                         val svg = buildPosterSvg(slug)
-                        sendBytes(out, 200, "image/svg+xml; charset=utf-8", svg.toByteArray(Charsets.UTF_8))
+                        sendBytes(out, 200, "image/svg+xml; charset=utf-8", svg.toByteArray(Charsets.UTF_8), headOnly = isHead)
                     }
                     path.startsWith("/poster/") && path.endsWith(".png") -> {
                         val slug = path.removePrefix("/poster/").removeSuffix(".png")
                         val png = posterPngCache.getOrPut(slug) { buildPosterPng(slug) }
-                        sendBytes(out, 200, "image/png", png)
+                        sendBytes(out, 200, "image/png", png, headOnly = isHead)
                     }
                     path == "/emulator.html" -> {
+                        val touch = query["touch"]?.takeIf { it in GamesSettings.VALID_TOUCH_STYLES }
+                            ?: GamesSettings.touchStyle
                         val html = buildEmulatorHtml(
                             id = query["id"].orEmpty(),
                             core = query["core"].orEmpty().ifBlank { "nes" },
                             name = query["name"].orEmpty().ifBlank { "PriSynx Game" },
                             romUrl = query["rom"].orEmpty(),
                             biosUrl = query["bios"].orEmpty(),
-                            showTouch = query["touch"] == "1"
+                            touchStyle = touch
                         )
-                        sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray())
+                        sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
                     }
-                    path == "/rom" -> {
+                    path == "/rom" || path.startsWith("/rom/") -> {
                         val romUrl = query["u"].orEmpty()
                         val file = fetchCached(romUrl, GamesSettings.romCacheDir())
                         if (file == null || !file.exists()) {
-                            sendBytes(out, 502, "text/plain; charset=utf-8", "ROM download failed".toByteArray())
+                            sendBytes(out, 502, "text/plain; charset=utf-8", "ROM download failed".toByteArray(), headOnly = isHead)
                         } else {
-                            sendFile(out, file, "application/octet-stream")
+                            sendFile(out, file, "application/octet-stream", headOnly = isHead)
                         }
                     }
-                    path == "/bios" -> {
+                    path == "/bios" || path.startsWith("/bios/") -> {
                         val biosUrl = query["u"].orEmpty()
-                        val file = fetchCached(biosUrl, GamesSettings.biosCacheDir(), fixedName = biosUrl.substringBefore('?').substringAfterLast('/'))
+                        val file = fetchCached(
+                            biosUrl,
+                            GamesSettings.biosCacheDir(),
+                            fixedName = biosUrl.substringBefore('?').substringAfterLast('/')
+                        )
                         if (file == null || !file.exists()) {
-                            sendBytes(out, 502, "text/plain; charset=utf-8", "BIOS download failed".toByteArray())
+                            sendBytes(out, 502, "text/plain; charset=utf-8", "BIOS download failed".toByteArray(), headOnly = isHead)
                         } else {
-                            sendFile(out, file, "application/zip")
+                            sendFile(out, file, "application/zip", headOnly = isHead)
                         }
                     }
-                    path.startsWith("/save/") -> handleSave(method, path, input, contentLength, out)
-                    else -> sendBytes(out, 404, "text/plain; charset=utf-8", "Not found".toByteArray())
+                    path.startsWith("/save/") -> handleSave(method, path, input, contentLength, out, isHead)
+                    else -> sendBytes(out, 404, "text/plain; charset=utf-8", "Not found".toByteArray(), headOnly = isHead)
                 }
             } catch (_: Exception) {
                 // Client disconnected
@@ -191,17 +249,72 @@ object LocalGameServer {
         }
     }
 
-    private fun handleSave(method: String, path: String, input: InputStream, contentLength: Int, out: OutputStream) {
+    private fun handleSettingsApi(
+        method: String,
+        input: InputStream,
+        contentLength: Int,
+        out: OutputStream,
+        isHead: Boolean
+    ) {
+        if (method == "POST") {
+            val bodyBytes = if (contentLength in 1..65536) {
+                val buf = ByteArray(contentLength)
+                var read = 0
+                while (read < contentLength) {
+                    val n = input.read(buf, read, contentLength - read)
+                    if (n <= 0) break
+                    read += n
+                }
+                buf.copyOf(read)
+            } else ByteArray(0)
+            val params = parseQuery(String(bodyBytes, Charsets.UTF_8))
+            if (params["reset"] == "1") {
+                GamesSettings.resetDefaults()
+            } else {
+                params["serverUrl"]?.let { GamesSettings.serverUrl = it }
+                params["biosUrl"]?.let { GamesSettings.biosUrl = it }
+                params["touchStyle"]?.let { GamesSettings.touchStyle = it }
+            }
+            onReloadCatalog?.invoke()
+        }
+        sendBytes(
+            out, 200, "application/json; charset=utf-8",
+            buildSettingsJson().toByteArray(Charsets.UTF_8), headOnly = isHead
+        )
+    }
+
+    private fun buildSettingsJson(): String {
+        val mb = GamesSettings.cacheSizeBytes() / (1024.0 * 1024.0)
+        return buildString {
+            append('{')
+            append("\"serverUrl\":\"").append(jsonEsc(GamesSettings.serverUrl)).append("\",")
+            append("\"biosUrl\":\"").append(jsonEsc(GamesSettings.biosUrl)).append("\",")
+            append("\"touchStyle\":\"").append(jsonEsc(GamesSettings.touchStyle)).append("\",")
+            append("\"defaultSource\":\"").append(jsonEsc(GamesSettings.DEFAULT_SOURCE)).append("\",")
+            append("\"defaultBios\":\"").append(jsonEsc(GamesSettings.DEFAULT_NEOGEO_BIOS)).append("\",")
+            append("\"cacheMb\":\"").append("%.1f".format(mb)).append('"')
+            append('}')
+        }
+    }
+
+    private fun handleSave(
+        method: String,
+        path: String,
+        input: InputStream,
+        contentLength: Int,
+        out: OutputStream,
+        isHead: Boolean
+    ) {
         val parts = path.removePrefix("/save/").split('/', limit = 2)
         val id = parts.getOrNull(0)?.replace(Regex("[^A-Za-z0-9_.-]"), "_")?.takeIf { it.isNotBlank() } ?: run {
-            sendBytes(out, 400, "text/plain", "Bad id".toByteArray())
+            sendBytes(out, 400, "text/plain", "Bad id".toByteArray(), headOnly = isHead)
             return
         }
         val kind = if (parts.getOrNull(1) == "sram") "srm" else "state"
         val file = File(GamesSettings.savesDir(), "${id}.$kind")
         if (method == "POST") {
             if (contentLength <= 0 || contentLength > 32 * 1024 * 1024) {
-                sendBytes(out, 400, "text/plain", "Bad length".toByteArray())
+                sendBytes(out, 400, "text/plain", "Bad length".toByteArray(), headOnly = isHead)
                 return
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -216,12 +329,12 @@ object LocalGameServer {
                 }
             }
             tmp.renameTo(file)
-            sendBytes(out, 200, "text/plain", "OK".toByteArray())
+            sendBytes(out, 200, "text/plain", "OK".toByteArray(), headOnly = isHead)
         } else {
             if (!file.exists()) {
-                sendBytes(out, 404, "text/plain", "Empty".toByteArray())
+                sendBytes(out, 404, "text/plain", "Empty".toByteArray(), headOnly = isHead)
             } else {
-                sendFile(out, file, "application/octet-stream")
+                sendFile(out, file, "application/octet-stream", headOnly = isHead)
             }
         }
     }
@@ -256,7 +369,13 @@ object LocalGameServer {
         }
     }
 
-    private fun sendBytes(out: OutputStream, status: Int, contentType: String, body: ByteArray) {
+    private fun sendBytes(
+        out: OutputStream,
+        status: Int,
+        contentType: String,
+        body: ByteArray,
+        headOnly: Boolean = false
+    ) {
         val reason = when (status) {
             200 -> "OK"
             400 -> "Bad Request"
@@ -266,21 +385,30 @@ object LocalGameServer {
         val header = "HTTP/1.1 $status $reason\r\n" +
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${body.size}\r\n" +
+            "Cache-Control: no-store\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.ISO_8859_1))
-        out.write(body)
+        if (!headOnly) out.write(body)
         out.flush()
     }
 
-    private fun sendFile(out: OutputStream, file: File, contentType: String) {
+    private fun sendFile(
+        out: OutputStream,
+        file: File,
+        contentType: String,
+        headOnly: Boolean = false
+    ) {
         val header = "HTTP/1.1 200 OK\r\n" +
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${file.length()}\r\n" +
+            "Accept-Ranges: none\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.ISO_8859_1))
-        file.inputStream().use { it.copyTo(out) }
+        if (!headOnly) {
+            file.inputStream().use { it.copyTo(out) }
+        }
         out.flush()
     }
 
@@ -309,11 +437,126 @@ object LocalGameServer {
             .joinToString("") { "%02x".format(it) }.take(24)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+    private fun encPathSeg(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun safeFileName(url: String, fallback: String): String {
+        val raw = runCatching { URLDecoder.decode(url.substringBefore('?').substringAfterLast('/'), "UTF-8") }
+            .getOrDefault("")
+        val clean = raw.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_')
+        return clean.ifBlank { fallback }
+    }
+
     private fun jsEsc(s: String) = s
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
         .replace("\n", "")
         .replace("\r", "")
+
+    private fun decorateBuiltinHtml(html: String, touchStyle: String): String {
+        if (touchStyle == GamesSettings.TOUCH_OFF) return html
+        val themeCss = when (touchStyle) {
+            GamesSettings.TOUCH_COMPACT -> """
+              .psg-pad{position:fixed;bottom:10px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.55}
+              .psg-pad button{pointer-events:auto;width:38px;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(15,15,30,.75);color:#fff;font-weight:700;font-size:15px}
+            """
+            GamesSettings.TOUCH_NEON -> """
+              .psg-pad{position:fixed;bottom:14px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.88}
+              .psg-pad button{pointer-events:auto;width:48px;height:48px;border-radius:999px;border:2px solid #a78bfa;background:rgba(18,12,44,.8);color:#facc15;font-weight:800;font-size:17px;box-shadow:0 0 12px rgba(167,139,250,.45)}
+              .psg-pad button.psg-ok{width:64px;border-color:#f43f5e;color:#fff;background:rgba(190,18,60,.65)}
+            """
+            else -> """
+              .psg-pad{position:fixed;bottom:14px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.78}
+              .psg-pad button{pointer-events:auto;width:46px;height:46px;border-radius:12px;border:1px solid rgba(255,255,255,.45);background:rgba(20,20,38,.78);color:#fff;font-weight:700;font-size:17px}
+              .psg-pad button.psg-ok{width:64px}
+            """
+        }
+        val overlay = """
+          <style>
+            $themeCss
+            .psg-dpad{display:grid;grid-template-columns:repeat(3,auto);gap:4px}
+            .psg-dpad .empty{visibility:hidden}
+          </style>
+          <div class="psg-pad">
+            <div class="psg-dpad">
+              <span class="empty"></span><button data-k="ArrowUp">▲</button><span class="empty"></span>
+              <button data-k="ArrowLeft">◀</button><button data-k="ArrowDown">▼</button><button data-k="ArrowRight">▶</button>
+            </div>
+            <button class="psg-ok" data-k="Enter">OK</button>
+          </div>
+          <script>
+            document.querySelectorAll('.psg-pad button').forEach(function(b){
+              b.addEventListener('touchstart', function(e){
+                e.preventDefault();
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: b.dataset.k, bubbles: true }));
+              }, { passive: false });
+              b.addEventListener('click', function(){
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: b.dataset.k, bubbles: true }));
+              });
+            });
+          </script>
+        """.trimIndent()
+        return html.replace("</body>", "$overlay</body>")
+    }
+
+    private fun neonGamepadJson(core: String): String {
+        val rightButtons = when (core.lowercase()) {
+            "nes" -> """
+              {"type":"button","text":"B","id":"b","location":"right","right":82,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8},
+              {"type":"button","text":"Select","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
+              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+            """
+            "gb", "gba" -> """
+              {"type":"button","text":"B","id":"b","location":"right","right":82,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8},
+              {"type":"button","text":"L","id":"l","location":"left","left":4,"top":-90,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":4,"top":-90,"bold":true,"block":true,"input_value":11},
+              {"type":"button","text":"Select","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
+              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+            """
+            "segamd" -> """
+              {"type":"button","text":"A","id":"a","location":"right","right":142,"top":72,"bold":true,"input_value":1},
+              {"type":"button","text":"B","id":"b","location":"right","right":74,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"C","id":"c","location":"right","right":6,"top":72,"bold":true,"input_value":8},
+              {"type":"button","text":"X","id":"x","location":"right","right":142,"top":4,"bold":true,"input_value":10},
+              {"type":"button","text":"Y","id":"y","location":"right","right":74,"top":4,"bold":true,"input_value":9},
+              {"type":"button","text":"Z","id":"z","location":"right","right":6,"top":4,"bold":true,"input_value":11},
+              {"type":"button","text":"Mode","id":"mode","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
+              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+            """
+            else -> """
+              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":74,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":8,"top":54,"bold":true,"input_value":8},
+              {"type":"button","text":"Y","id":"y","location":"right","right":144,"top":40,"bold":true,"input_value":1},
+              {"type":"button","text":"X","id":"x","location":"right","right":74,"top":8,"bold":true,"input_value":9},
+              {"type":"button","text":"L","id":"l","location":"left","left":4,"top":-90,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":4,"top":-90,"bold":true,"block":true,"input_value":11},
+              {"type":"button","text":"Coin","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
+              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+            """
+        }
+        return """[{"type":"zone","id":"dpad","location":"left","left":"50%","top":"50%","joystickInput":false,"inputValues":[4,5,6,7]},$rightButtons]"""
+            .replace("\n", "")
+            .trim()
+    }
+
+    private fun touchStyleCss(touchStyle: String): String = when (touchStyle) {
+        GamesSettings.TOUCH_OFF -> ".ejs_virtualGamepad_parent{display:none!important}"
+        GamesSettings.TOUCH_COMPACT -> """
+          .ejs_virtualGamepad_parent{bottom:18px!important;opacity:.56}
+          .ejs_virtualGamepad_button{width:42px!important;height:42px!important;font-size:15px!important;border:1px solid rgba(255,255,255,.35)!important;background:rgba(12,10,28,.68)!important;backdrop-filter:blur(4px)}
+          .ejs_virtualGamepad_bottom{opacity:.68;transform:scale(.88)}
+        """.trimIndent()
+        GamesSettings.TOUCH_NEON -> """
+          .ejs_virtualGamepad_parent{opacity:.88}
+          .ejs_virtualGamepad_button{border:2px solid #a78bfa!important;background:rgba(20,12,48,.78)!important;color:#fef08a!important;box-shadow:0 0 12px rgba(167,139,250,.45)}
+          #a.ejs_virtualGamepad_button{border-color:#22c55e!important;box-shadow:0 0 12px rgba(34,197,94,.45)}
+          #b.ejs_virtualGamepad_button{border-color:#ef4444!important;box-shadow:0 0 12px rgba(239,68,68,.45)}
+          #x.ejs_virtualGamepad_button,#c.ejs_virtualGamepad_button{border-color:#38bdf8!important;box-shadow:0 0 12px rgba(56,189,248,.45)}
+          #y.ejs_virtualGamepad_button,#z.ejs_virtualGamepad_button{border-color:#facc15!important;box-shadow:0 0 12px rgba(250,204,21,.45)}
+          .ejs_dpad_main,.ejs_virtualGamepad_zone{filter:drop-shadow(0 0 10px rgba(167,139,250,.55))}
+        """.trimIndent()
+        else -> ""
+    }
 
     private fun buildEmulatorHtml(
         id: String,
@@ -321,11 +564,24 @@ object LocalGameServer {
         name: String,
         romUrl: String,
         biosUrl: String,
-        showTouch: Boolean
+        touchStyle: String
     ): String {
-        val localRom = "/rom?u=" + enc(romUrl)
-        val localBios = if (biosUrl.isNotBlank()) "/bios?u=" + enc(biosUrl) else ""
+        val romName = safeFileName(romUrl, "${id.ifBlank { "game" }}.zip")
+        val localRom = "/rom/${encPathSeg(romName)}?u=" + enc(romUrl)
+        val localBios = if (biosUrl.isNotBlank()) {
+            val biosName = safeFileName(biosUrl, "neogeo.zip")
+            "/bios/${encPathSeg(biosName)}?u=" + enc(biosUrl)
+        } else ""
         val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val vgSettingJs = when (touchStyle) {
+            GamesSettings.TOUCH_NEON -> neonGamepadJson(core)
+            else -> "undefined"
+        }
+        val defaultOptsJs = if (touchStyle == GamesSettings.TOUCH_OFF) {
+            """{"virtual-gamepad":"disabled"}"""
+        } else {
+            """{"virtual-gamepad":"enabled"}"""
+        }
         return """
             <!DOCTYPE html>
             <html lang="it">
@@ -336,6 +592,7 @@ object LocalGameServer {
               <style>
                 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
                 #game { width: 100%; height: 100%; }
+                ${touchStyleCss(touchStyle)}
               </style>
             </head>
             <body>
@@ -349,7 +606,8 @@ object LocalGameServer {
                 window.EJS_pathtodata = "https://cdn.emulatorjs.org/stable/data/";
                 window.EJS_language = "it";
                 window.EJS_startOnLoaded = true;
-                window.EJS_VirtualGamepadSettings = ${if (showTouch) "undefined" else "[]"};
+                window.EJS_defaultOptions = $defaultOptsJs;
+                window.EJS_VirtualGamepadSettings = $vgSettingJs;
                 window.EJS_onSaveState = function(e) {
                   try {
                     if (e && e.state) {
@@ -481,7 +739,6 @@ object LocalGameServer {
         }
         canvas.drawCircle(w / 2f, 175f, 60f, ringPaint)
 
-        // Minimalist retro Pac-Man mark
         val pacPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = accent

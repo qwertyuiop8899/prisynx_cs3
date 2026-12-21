@@ -30,6 +30,7 @@ object GameWebViewDialog {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
+            @Suppress("DEPRECATION")
             val webView = WebView(activity).apply {
                 setBackgroundColor(Color.BLACK)
                 isFocusable = true
@@ -40,6 +41,10 @@ object GameWebViewDialog {
                     databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     allowFileAccess = true
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    builtInZoomControls = false
+                    displayZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     cacheMode = WebSettings.LOAD_DEFAULT
                 }
@@ -55,6 +60,9 @@ object GameWebViewDialog {
             )
             dialog.setContentView(root)
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            dialog.setOnShowListener {
+                webView.requestFocus()
+            }
 
             // Guard BACK so a gamepad B button doesn't accidentally close an active game.
             dialog.setOnKeyListener { _, keyCode, event ->

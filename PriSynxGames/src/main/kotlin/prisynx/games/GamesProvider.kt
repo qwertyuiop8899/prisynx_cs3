@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import kotlinx.coroutines.runBlocking
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -52,6 +53,10 @@ class GamesProvider : MainAPI() {
         LocalGameServer.gamesProvider = {
             builtinGames.filter { it.builtin != "menu" } + remoteGames
         }
+        LocalGameServer.onReloadCatalog = {
+            lastFetchAt = 0L
+            runCatching { runBlocking { fetchCatalog(force = true) } }
+        }
     }
 
     private val builtinGames = listOf(
@@ -61,7 +66,7 @@ class GamesProvider : MainAPI() {
             platform = "Sala Giochi",
             core = "arcade",
             romUrl = "",
-            description = "Apre il menu arcade a schermo intero con sfondo Pac-Man animato, tab piattaforme ordinate, ricerca live e navigazione D-Pad/TV.",
+            description = "Premi Riproduci per aprire il Menu Arcade PriSynx con sfondo Pac-Man animato, tab ordinate, ricerca e Opzioni (Repo, neogeo.zip, Stili Comandi Touch).",
             builtin = "menu"
         ),
         GameItem(
@@ -102,7 +107,7 @@ class GamesProvider : MainAPI() {
         )
     )
 
-    private companion object {
+    companion object {
         val PLATFORM_ORDER = listOf(
             "Sala Giochi",
             "Giochi HTML5",
@@ -115,15 +120,15 @@ class GamesProvider : MainAPI() {
             "Game Boy Color",
             "Game Boy Advance"
         )
-        val ROM_EXTS = setOf(
+        private val ROM_EXTS = setOf(
             "zip", "7z", "nes", "fds", "unf", "smc", "sfc", "fig",
             "gb", "gbc", "gba", "md", "gen", "bin", "smd"
         )
-        val GITHUB_RE = Regex(
+        private val GITHUB_RE = Regex(
             """^(?:https?://(?:www\.)?github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/tree/([^/?#]+))?/?$""",
             RegexOption.IGNORE_CASE
         )
-        val FOLDER_MAP = listOf(
+        private val FOLDER_MAP = listOf(
             "neogeo" to ("Neo Geo" to "arcade"),
             "neo geo" to ("Neo Geo" to "arcade"),
             "neo-geo" to ("Neo Geo" to "arcade"),
@@ -139,11 +144,19 @@ class GamesProvider : MainAPI() {
             "arcade" to ("Arcade MAME" to "mame2003"),
             "mame" to ("Arcade MAME" to "mame2003")
         )
-        val FBNEO_PREFIXES = listOf(
+        private val FBNEO_PREFIXES = listOf(
             "mslug", "kof", "samsho", "fatfur", "msh", "hsf2", "sfz", "sfa",
-            "mvsc", "xmvsf", "dstlk", "vsav", "dino", "punish", "captcomm", "ffight"
+            "mvsc", "xmvsf", "dstlk", "vsav", "dino", "punish", "captcomm", "ffight", "megaman"
         )
-        val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
+        private val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
+
+        fun extractGameId(rawUrl: String): String =
+            rawUrl.substringBefore('?')
+                .substringBefore('#')
+                .trimEnd('/')
+                .substringAfterLast("prisynxgames://")
+                .substringAfterLast('/')
+                .trim()
     }
 
     private suspend fun fetchCatalog(force: Boolean = false): List<GameItem> {
@@ -184,7 +197,7 @@ class GamesProvider : MainAPI() {
         val apiUrl = "https://api.github.com/repos/$owner/$repo/git/trees/${encPathSeg(branch)}?recursive=1"
         val headers = mapOf(
             "Accept" to "application/vnd.github+json",
-            "User-Agent" to "PriSynxGames/1.0"
+            "User-Agent" to "PriSynxGames/3.0"
         )
         val root = try {
             val text = app.get(apiUrl, headers = headers).text
@@ -327,10 +340,21 @@ class GamesProvider : MainAPI() {
     private fun posterFor(game: GameItem): String =
         game.posterUrl ?: "${LocalGameServer.ensureStarted()}/poster/${platformSlug(game.platform)}.png"
 
-    private fun cardOf(game: GameItem): SearchResponse =
-        newMovieSearchResponse(game.title, "prisynxgames://${game.id}", TvType.Others, fix = false) {
+    private fun cardOf(game: GameItem): SearchResponse {
+        val base = LocalGameServer.ensureStarted()
+        mainUrl = base
+        return newMovieSearchResponse(game.title, "$base/game/${game.id}", TvType.Others, fix = false) {
             posterUrl = posterFor(game)
         }
+    }
+
+    private suspend fun findGame(rawUrlOrId: String): GameItem? {
+        val id = extractGameId(rawUrlOrId)
+        if (id.isBlank()) return null
+        return cache[id]
+            ?: fetchCatalog(force = false).firstOrNull { it.id == id }
+            ?: fetchCatalog(force = true).firstOrNull { it.id == id }
+    }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return newHomePageResponse(emptyList(), false)
@@ -353,17 +377,18 @@ class GamesProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val id = url.removePrefix("prisynxgames://").trim()
-        val game = cache[id] ?: fetchCatalog().firstOrNull { it.id == id }
-            ?: throw com.lagradost.cloudstream3.ErrorLoadingException("Gioco non trovato: $id")
+        val game = findGame(url)
+            ?: throw com.lagradost.cloudstream3.ErrorLoadingException("Gioco non trovato: $url")
         val info = buildString {
             append("Piattaforma: ${game.platform}\n")
             append("Core EmulatorJS: ${game.core}\n")
+            append("Stile Comandi Touch: ${GamesSettings.touchStyle}\n")
             if (!game.biosUrl.isNullOrBlank()) append("BIOS attivo: ${game.biosUrl.substringAfterLast('/')}\n")
             if (!game.description.isNullOrBlank()) append("\n").append(game.description)
             append("\n\nPremi Riproduci per avviare il gioco in WebView.")
         }
-        return newMovieLoadResponse(game.title, url, TvType.Others, game.id) {
+        val canonicalUrl = "${LocalGameServer.ensureStarted()}/game/${game.id}"
+        return newMovieLoadResponse(game.title, canonicalUrl, TvType.Others, game.id) {
             posterUrl = posterFor(game)
             plot = info
             tags = listOf(game.platform, game.core)
@@ -376,10 +401,9 @@ class GamesProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val id = data.trim()
-        val game = cache[id] ?: fetchCatalog().firstOrNull { it.id == id } ?: return false
+        val game = findGame(data) ?: return false
         if (game.builtin == "menu" && remoteGames.isEmpty()) {
-            fetchCatalog()
+            fetchCatalog(force = true)
         }
         val activity = CommonActivity.activity ?: return false
         GameWebViewDialog.show(activity, game)

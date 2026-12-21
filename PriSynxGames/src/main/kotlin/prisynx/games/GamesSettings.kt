@@ -1,42 +1,109 @@
 package prisynx.games
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import java.io.File
 
 object GamesSettings {
     const val DEFAULT_SOURCE = "https://github.com/stremiomod/rm"
+    const val DEFAULT_NEOGEO_BIOS = "https://raw.githubusercontent.com/stremiomod/rm/HEAD/neogeo.zip"
+
+    const val TOUCH_OFF = "off"
+    const val TOUCH_CLASSIC = "classic"
+    const val TOUCH_COMPACT = "compact"
+    const val TOUCH_NEON = "neon"
+
+    val VALID_TOUCH_STYLES = setOf(TOUCH_OFF, TOUCH_CLASSIC, TOUCH_COMPACT, TOUCH_NEON)
 
     private var prefs: SharedPreferences? = null
     @Volatile
+    private var memServerUrl: String = DEFAULT_SOURCE
+    @Volatile
+    private var memBiosUrl: String = DEFAULT_NEOGEO_BIOS
+    @Volatile
+    private var memTouchStyle: String? = null
+
+    @Volatile
     var appContext: Context? = null
+        private set
+
+    @Volatile
+    var isTvDevice: Boolean = false
         private set
 
     fun init(context: Context) {
         val ctx = context.applicationContext ?: context
         appContext = ctx
+        isTvDevice = detectTv(ctx)
         prefs = ctx.getSharedPreferences("prisynx_games", Context.MODE_PRIVATE)
     }
 
+    private fun detectTv(ctx: Context): Boolean = runCatching {
+        val uiMode = (ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
+        uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
+            ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }.getOrDefault(false)
+
     var serverUrl: String
-        get() = prefs?.getString("server_url", DEFAULT_SOURCE)?.trim()?.trimEnd('/')
-            ?.ifBlank { DEFAULT_SOURCE } ?: DEFAULT_SOURCE
+        get() = prefs?.getString("server_url", memServerUrl)?.trim()?.trimEnd('/')
+            ?.ifBlank { DEFAULT_SOURCE } ?: memServerUrl
         set(value) {
             val clean = value.trim().trimEnd('/').ifBlank { DEFAULT_SOURCE }
+            memServerUrl = clean
             prefs?.edit()?.putString("server_url", clean)?.apply()
         }
 
     var biosUrl: String
-        get() = prefs?.getString("bios_url", "")?.trim().orEmpty()
+        get() = prefs?.getString("bios_url", memBiosUrl)?.trim()
+            ?.ifBlank { DEFAULT_NEOGEO_BIOS } ?: memBiosUrl
         set(value) {
-            prefs?.edit()?.putString("bios_url", value.trim())?.apply()
+            val clean = value.trim().ifBlank { DEFAULT_NEOGEO_BIOS }
+            memBiosUrl = clean
+            prefs?.edit()?.putString("bios_url", clean)?.apply()
+        }
+
+    var touchStyle: String
+        get() {
+            memTouchStyle?.let { if (prefs == null) return it }
+            val saved = prefs?.getString("touch_style", null)?.lowercase()?.trim()
+            if (saved in VALID_TOUCH_STYLES && saved != null) return saved
+            val legacy = prefs?.let {
+                if (it.contains("show_touch")) if (it.getBoolean("show_touch", false)) TOUCH_CLASSIC else TOUCH_OFF
+                else null
+            }
+            if (legacy != null) return legacy
+            return memTouchStyle ?: if (isTvDevice) TOUCH_OFF else TOUCH_CLASSIC
+        }
+        set(value) {
+            val clean = value.lowercase().trim().let { if (it in VALID_TOUCH_STYLES) it else TOUCH_CLASSIC }
+            memTouchStyle = clean
+            prefs?.edit()
+                ?.putString("touch_style", clean)
+                ?.putBoolean("show_touch", clean != TOUCH_OFF)
+                ?.apply()
         }
 
     var showTouchControls: Boolean
-        get() = prefs?.getBoolean("show_touch", false) ?: false
+        get() = touchStyle != TOUCH_OFF
         set(value) {
-            prefs?.edit()?.putBoolean("show_touch", value)?.apply()
+            touchStyle = if (value) TOUCH_CLASSIC else TOUCH_OFF
         }
+
+    fun resetDefaults() {
+        val defaultTouch = if (isTvDevice) TOUCH_OFF else TOUCH_CLASSIC
+        memServerUrl = DEFAULT_SOURCE
+        memBiosUrl = DEFAULT_NEOGEO_BIOS
+        memTouchStyle = defaultTouch
+        prefs?.edit()
+            ?.putString("server_url", DEFAULT_SOURCE)
+            ?.putString("bios_url", DEFAULT_NEOGEO_BIOS)
+            ?.putString("touch_style", defaultTouch)
+            ?.putBoolean("show_touch", defaultTouch != TOUCH_OFF)
+            ?.apply()
+    }
 
     fun romCacheDir(): File {
         val base = appContext?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")

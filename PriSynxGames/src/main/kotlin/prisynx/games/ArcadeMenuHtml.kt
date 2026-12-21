@@ -2,8 +2,9 @@ package prisynx.games
 
 /**
  * Retro arcade launcher served at `http://127.0.0.1:18765/menu.html`.
- * Features a lightweight 60fps animated Pac-Man neon maze background canvas,
- * ordered platform tabs, live search, and full TV D-Pad / Gamepad navigation.
+ * Features a 60fps animated Pac-Man neon maze background canvas,
+ * ordered platform tabs, live search, integrated Options drawer (Repo, neogeo.zip,
+ * and Touch Control Styles), and full TV D-Pad / Gamepad navigation.
  */
 object ArcadeMenuHtml {
     const val HTML: String = """
@@ -16,8 +17,8 @@ object ArcadeMenuHtml {
 <style>
   :root {
     --bg: #080716;
-    --panel: rgba(16, 14, 38, 0.84);
-    --card: rgba(24, 21, 56, 0.88);
+    --panel: rgba(16, 14, 38, 0.86);
+    --card: rgba(24, 21, 56, 0.9);
     --accent: #a78bfa;
     --accent2: #facc15;
     --maze: #3b82f6;
@@ -33,39 +34,47 @@ object ArcadeMenuHtml {
   }
   #bg {
     position: fixed; inset: 0; width: 100%; height: 100%;
-    z-index: 0; opacity: 0.55;
+    z-index: 0; opacity: 0.62;
   }
   .vignette {
     position: fixed; inset: 0; z-index: 1; pointer-events: none;
-    background: radial-gradient(circle at 50% 45%, rgba(8,7,22,0.28) 0%, rgba(8,7,22,0.88) 100%);
+    background: radial-gradient(circle at 50% 45%, rgba(8,7,22,0.22) 0%, rgba(8,7,22,0.86) 100%);
   }
   .shell {
     position: relative; z-index: 2; height: 100%;
     display: flex; flex-direction: column;
-    padding: 18px 24px 14px;
-    gap: 12px;
+    padding: 16px 20px 12px;
+    gap: 10px;
   }
   .topbar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
-    background: var(--panel); border: 1px solid rgba(167,139,250,0.28);
-    border-radius: 16px; padding: 12px 18px; backdrop-filter: blur(8px);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid rgba(167,139,250,0.3);
+    border-radius: 16px; padding: 10px 14px; backdrop-filter: blur(8px);
   }
   .brand {
     display: flex; align-items: center; gap: 10px;
-    font-size: 20px; font-weight: 800; letter-spacing: 0.5px;
+    font-size: 19px; font-weight: 800; letter-spacing: 0.5px;
     color: var(--accent2); text-shadow: 0 0 14px rgba(250,204,21,0.45);
   }
   .brand .sub { font-size: 12px; color: var(--muted); font-weight: 600; text-shadow: none; }
   .search {
-    margin-left: auto; min-width: 180px; flex: 0 1 260px;
-    background: rgba(8,7,22,0.85); color: var(--text);
-    border: 1px solid rgba(167,139,250,0.35); border-radius: 10px;
+    margin-left: auto; min-width: 150px; flex: 1 1 200px; max-width: 280px;
+    background: rgba(8,7,22,0.88); color: var(--text);
+    border: 1px solid rgba(167,139,250,0.38); border-radius: 10px;
     padding: 8px 12px; font-size: 14px; outline: none;
   }
   .search:focus { border-color: var(--accent2); box-shadow: 0 0 0 2px rgba(250,204,21,0.35); }
+  .opt-btn {
+    cursor: pointer; background: rgba(167,139,250,0.2); color: var(--text);
+    border: 1px solid rgba(167,139,250,0.45); border-radius: 10px;
+    padding: 8px 13px; font-size: 13px; font-weight: 700;
+  }
+  .opt-btn:focus, .opt-btn:hover {
+    outline: none; border-color: var(--accent2); color: var(--accent2);
+    box-shadow: 0 0 0 2px rgba(250,204,21,0.35);
+  }
   .tabs {
-    display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px;
-    scrollbar-width: none;
+    display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none;
   }
   .tabs::-webkit-scrollbar { display: none; }
   .tab {
@@ -79,11 +88,11 @@ object ArcadeMenuHtml {
   .tab:focus { outline: none; border-color: var(--accent2); transform: scale(1.06); color: #fff; }
   .content {
     flex: 1; overflow-y: auto; padding-right: 4px;
-    display: flex; flex-direction: column; gap: 18px;
+    display: flex; flex-direction: column; gap: 16px;
   }
   .section-title {
     display: flex; align-items: center; gap: 10px;
-    font-size: 15px; font-weight: 800; color: var(--accent);
+    font-size: 14px; font-weight: 800; color: var(--accent);
     text-transform: uppercase; letter-spacing: 0.9px; margin: 2px 0 8px;
   }
   .count {
@@ -91,15 +100,15 @@ object ArcadeMenuHtml {
     background: rgba(167,139,250,0.18); color: var(--text);
   }
   .grid {
-    display: grid; gap: 12px;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    display: grid; gap: 11px;
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
   }
   .card {
     cursor: pointer; text-align: left;
     background: var(--card); color: var(--text);
     border: 1px solid rgba(167,139,250,0.22);
-    border-radius: 14px; padding: 14px;
-    display: flex; flex-direction: column; gap: 8px;
+    border-radius: 14px; padding: 13px;
+    display: flex; flex-direction: column; gap: 7px;
     transition: transform .12s, border-color .12s, box-shadow .12s;
   }
   .card:hover, .card:focus {
@@ -108,10 +117,15 @@ object ArcadeMenuHtml {
     border-color: var(--accent2);
     box-shadow: 0 0 0 2px rgba(250,204,21,0.38), 0 10px 26px rgba(0,0,0,0.55);
   }
+  .card:focus .play-pill, .card:hover .play-pill { background: var(--accent2); color: #120d26; }
   .badge-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .badge {
     font-size: 10px; font-weight: 800; letter-spacing: 0.6px;
     padding: 3px 8px; border-radius: 6px; text-transform: uppercase;
+  }
+  .play-pill {
+    font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(167,139,250,0.18); color: var(--accent2);
   }
   .title { font-size: 15px; font-weight: 700; line-height: 1.25; }
   .meta { font-size: 11px; color: var(--muted); }
@@ -121,8 +135,38 @@ object ArcadeMenuHtml {
   }
   .footer {
     font-size: 12px; color: var(--muted); text-align: center;
-    background: rgba(8,7,22,0.7); border-radius: 10px; padding: 6px 10px;
+    background: rgba(8,7,22,0.72); border-radius: 10px; padding: 6px 10px;
   }
+  .modal-bg {
+    position: fixed; inset: 0; z-index: 20; background: rgba(4,3,14,0.82);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: min(560px, 100%); max-height: 90vh; overflow-y: auto;
+    background: #13102a; border: 1px solid rgba(167,139,250,0.45);
+    border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.75);
+  }
+  .modal h2 { margin: 0; font-size: 18px; color: var(--accent2); }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+  .field input {
+    width: 100%; background: #090717; color: #fff;
+    border: 1px solid rgba(167,139,250,0.38); border-radius: 10px; padding: 9px 11px; font-size: 13px;
+  }
+  .touch-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .pill-choice {
+    cursor: pointer; text-align: left; background: #1d1942; color: #e2e8f0;
+    border: 1px solid rgba(167,139,250,0.28); border-radius: 10px; padding: 9px 11px; font-size: 12px;
+  }
+  .pill-choice.selected { border-color: var(--accent2); background: rgba(250,204,21,0.14); color: #fef08a; font-weight: 700; }
+  .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+  .btn {
+    cursor: pointer; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 700;
+    border: 1px solid rgba(167,139,250,0.4); background: #221d4a; color: #fff;
+  }
+  .btn.primary { background: var(--accent); color: #120d26; border-color: var(--accent); }
+  .btn.warn { background: rgba(239,68,68,0.2); border-color: #f87171; color: #fecaca; }
 </style>
 </head>
 <body>
@@ -135,17 +179,49 @@ object ArcadeMenuHtml {
       <span class="sub" id="statusText">Caricamento catalogo…</span>
     </div>
     <input class="search" id="search" type="search" placeholder="Cerca gioco o console…" />
+    <button class="opt-btn" id="openOptBtn">⚙ Opzioni</button>
   </div>
   <div class="tabs" id="tabs"></div>
   <div class="content" id="content"></div>
-  <div class="footer">D-Pad / Frecce = naviga · OK / Invio = gioca · Indietro = esci</div>
+  <div class="footer">D-Pad / Frecce = naviga · OK / Invio = gioca · ⚙ Opzioni = Repo, neogeo.zip &amp; Stili Touch</div>
 </div>
+
+<div class="modal-bg" id="optModal">
+  <div class="modal">
+    <h2>⚙ Opzioni PriSynx Games</h2>
+    <div class="field">
+      <label for="optRepo">Repo GitHub ROM / catalog.json (default attiva)</label>
+      <input id="optRepo" type="url" />
+    </div>
+    <div class="field">
+      <label for="optBios">BIOS neogeo.zip (default attivo per Neo Geo &amp; Arcade)</label>
+      <input id="optBios" type="url" />
+    </div>
+    <div class="field">
+      <label>Stile Comandi Touch</label>
+      <div class="touch-grid" id="touchChoices">
+        <button class="pill-choice" data-style="off"><strong>OFF · TV / Gamepad</strong><br/>Nessun tasto su schermo</button>
+        <button class="pill-choice" data-style="classic"><strong>Stile 1 · Classico</strong><br/>D-Pad + tasti console</button>
+        <button class="pill-choice" data-style="compact"><strong>Stile 2 · Compatto</strong><br/>Bordi bassi, trasparente</button>
+        <button class="pill-choice" data-style="neon"><strong>Stile 3 · Cabinato Neon</strong><br/>Leva Touch + Tasti Neon</button>
+      </div>
+    </div>
+    <div class="meta" id="cacheInfo"></div>
+    <div class="modal-actions">
+      <button class="btn warn" id="clearCacheBtn">Svuota Cache</button>
+      <button class="btn" id="resetOptBtn">Ripristina Default</button>
+      <button class="btn" id="closeOptBtn">Chiudi</button>
+      <button class="btn primary" id="saveOptBtn">Salva &amp; Ricarica</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // ── Animated Pac-Man Neon Maze Background ──
 (function(){
   var cv = document.getElementById("bg"), ctx = cv.getContext("2d");
   var W = 0, H = 0, cols = 0, rows = 0, cell = 44;
-  var pac = { x: 2, y: 1, dx: 1, dy: 0, t: 0 };
+  var pac = { x: 2, y: 1, dx: 1, dy: 0 };
   var ghosts = [
     { x: 10, y: 3, dx: -1, dy: 0, color: "#ff4d6d" },
     { x: 14, y: 5, dx: 0, dy: 1, color: "#38bdf8" },
@@ -178,13 +254,12 @@ object ArcadeMenuHtml {
       });
       if (dirs.length) {
         var nonBack = dirs.filter(function(d){ return !(d[0] === -e.dx && d[1] === -e.dy); });
-        var pick = (nonBack.length ? nonBack : dirs)[Math.floor(Math.random() * (nonBack.length ? nonBack.length : dirs.length))];
+        var list = nonBack.length ? nonBack : dirs;
+        var pick = list[Math.floor(Math.random() * list.length)];
         e.dx = pick[0]; e.dy = pick[1];
       }
     }
-    if (!isWall(e.x + e.dx, e.y + e.dy)) {
-      e.x += e.dx; e.y += e.dy;
-    }
+    if (!isWall(e.x + e.dx, e.y + e.dy)) { e.x += e.dx; e.y += e.dy; }
     if (isPac) {
       delete dots[e.x + "," + e.y];
       if (Object.keys(dots).length < 5) resize();
@@ -199,24 +274,18 @@ object ArcadeMenuHtml {
     }
     ctx.fillStyle = "#080716";
     ctx.fillRect(0, 0, W, H);
-
-    // Subtle neon maze pillars
-    ctx.strokeStyle = "rgba(59,130,246,0.42)";
+    ctx.strokeStyle = "rgba(59,130,246,0.44)";
     ctx.lineWidth = 2;
     for (var y = 0; y < rows; y += 2) {
       for (var x = 0; x < cols; x += 2) {
         ctx.strokeRect(x * cell + 8, y * cell + 8, cell - 16, cell - 16);
       }
     }
-
-    // Pellets
-    ctx.fillStyle = "rgba(254,240,138,0.65)";
+    ctx.fillStyle = "rgba(254,240,138,0.68)";
     for (var k in dots) {
       var p = k.split(","), dx = (+p[0] + 0.5) * cell, dy = (+p[1] + 0.5) * cell;
       ctx.beginPath(); ctx.arc(dx, dy, 3, 0, Math.PI * 2); ctx.fill();
     }
-
-    // Pac-Man
     var px = (pac.x + 0.5) * cell, py = (pac.y + 0.5) * cell;
     var ang = Math.atan2(pac.dy, pac.dx);
     var mouth = 0.25 + 0.22 * Math.abs(Math.sin(tick * 0.18));
@@ -226,8 +295,6 @@ object ArcadeMenuHtml {
     ctx.arc(px, py, cell * 0.34, ang + mouth, ang + Math.PI * 2 - mouth);
     ctx.closePath();
     ctx.fill();
-
-    // Ghosts
     for (var g = 0; g < ghosts.length; g++) {
       var gh = ghosts[g], gx = (gh.x + 0.5) * cell, gy = (gh.y + 0.5) * cell, r = cell * 0.32;
       ctx.fillStyle = gh.color;
@@ -258,7 +325,7 @@ object ArcadeMenuHtml {
   frame();
 })();
 
-// ── Arcade Menu Logic ──
+// ── Arcade Menu + Options Logic ──
 var PLATFORM_COLORS = {
   "Giochi HTML5": ["#7c3aed", "#f5f3ff"],
   "Arcade MAME": ["#ea580c", "#fff7ed"],
@@ -275,6 +342,54 @@ var ORDER = ["Giochi HTML5", "Arcade MAME", "Neo Geo", "SNES", "NES", "Mega Driv
 var allGames = [];
 var activeTab = "Tutte";
 var query = "";
+var selectedTouchStyle = "classic";
+
+function selectTouchChoice(style){
+  selectedTouchStyle = style || "classic";
+  document.querySelectorAll("#touchChoices .pill-choice").forEach(function(b){
+    b.classList.toggle("selected", b.getAttribute("data-style") === selectedTouchStyle);
+  });
+}
+
+function loadSettingsUi(){
+  fetch("/api/settings").then(function(r){ return r.json(); }).then(function(s){
+    document.getElementById("optRepo").value = s.serverUrl || s.defaultSource || "";
+    document.getElementById("optBios").value = s.biosUrl || s.defaultBios || "";
+    selectTouchChoice(s.touchStyle || "classic");
+    document.getElementById("cacheInfo").textContent = "Cache ROM/BIOS attuale: " + (s.cacheMb || "0.0") + " MB · Touch attivo: " + (s.touchStyle || "classic");
+  }).catch(function(){});
+}
+
+document.querySelectorAll("#touchChoices .pill-choice").forEach(function(btn){
+  btn.onclick = function(){ selectTouchChoice(btn.getAttribute("data-style")); };
+});
+document.getElementById("openOptBtn").onclick = function(){
+  loadSettingsUi();
+  document.getElementById("optModal").classList.add("open");
+};
+document.getElementById("closeOptBtn").onclick = function(){
+  document.getElementById("optModal").classList.remove("open");
+};
+document.getElementById("saveOptBtn").onclick = function(){
+  var body = "serverUrl=" + encodeURIComponent(document.getElementById("optRepo").value) +
+             "&biosUrl=" + encodeURIComponent(document.getElementById("optBios").value) +
+             "&touchStyle=" + encodeURIComponent(selectedTouchStyle);
+  fetch("/api/settings", { method: "POST", body: body }).then(function(){
+    document.getElementById("optModal").classList.remove("open");
+    loadGames(true);
+  });
+};
+document.getElementById("resetOptBtn").onclick = function(){
+  fetch("/api/settings", { method: "POST", body: "reset=1" }).then(function(){
+    loadSettingsUi();
+    loadGames(true);
+  });
+};
+document.getElementById("clearCacheBtn").onclick = function(){
+  fetch("/api/cache/clear", { method: "POST" }).then(function(){
+    loadSettingsUi();
+  });
+};
 
 function renderTabs(){
   var seen = {};
@@ -307,7 +422,7 @@ function renderGrid(){
   if (!filtered.length) {
     var empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Nessun gioco trovato. Carica le cartelle ROM su stremiomod/rm oppure cambia filtro.";
+    empty.textContent = "Nessun gioco trovato. Controlla ⚙ Opzioni oppure cambia ricerca.";
     content.appendChild(empty);
     return;
   }
@@ -337,10 +452,10 @@ function renderGrid(){
       c.innerHTML =
         "<div class='badge-row'>" +
           "<span class='badge' style='background:" + col[0] + ";color:" + col[1] + "'>" + g.core + "</span>" +
-          "<span class='meta'>" + (g.builtin ? "HTML5" : "ROM" + biosTag) + "</span>" +
+          "<span class='play-pill'>▶ GIOCA</span>" +
         "</div>" +
         "<div class='title'></div>" +
-        "<div class='meta'>" + g.platform + "</div>";
+        "<div class='meta'>" + (g.builtin ? "HTML5 Integrato" : g.platform + biosTag) + "</div>";
       c.querySelector(".title").textContent = g.title;
       c.onclick = function(){ location.href = g.launchUrl; };
       grid.appendChild(c);
@@ -357,14 +472,20 @@ document.getElementById("search").addEventListener("input", function(e){
   renderGrid();
 });
 
-fetch("/api/games").then(function(r){ return r.json(); }).then(function(data){
-  allGames = Array.isArray(data) ? data : [];
-  document.getElementById("statusText").textContent = allGames.length + " giochi pronti";
-  renderTabs();
-  renderGrid();
-}).catch(function(){
-  document.getElementById("statusText").textContent = "Errore caricamento catalogo";
-});
+function loadGames(force){
+  document.getElementById("statusText").textContent = "Caricamento catalogo…";
+  fetch(force ? "/api/games?refresh=1" : "/api/games").then(function(r){ return r.json(); }).then(function(data){
+    allGames = Array.isArray(data) ? data : [];
+    document.getElementById("statusText").textContent = allGames.length + " giochi pronti";
+    renderTabs();
+    renderGrid();
+  }).catch(function(){
+    document.getElementById("statusText").textContent = "Errore caricamento catalogo";
+  });
+}
+
+loadSettingsUi();
+loadGames(false);
 </script>
 </body>
 </html>
