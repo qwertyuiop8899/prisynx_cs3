@@ -1,0 +1,311 @@
+package prisynx.games
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.lagradost.cloudstream3.CommonActivity
+import com.lagradost.cloudstream3.HomePageList
+import com.lagradost.cloudstream3.HomePageResponse
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newMovieSearchResponse
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+data class GameItem(
+    val id: String,
+    val title: String,
+    val platform: String,
+    val core: String,
+    val romUrl: String,
+    val biosUrl: String? = null,
+    val posterUrl: String? = null,
+    val description: String? = null,
+    val builtin: String? = null
+)
+
+class GamesProvider : MainAPI() {
+    override var mainUrl = "http://127.0.0.1:18765"
+    override var name = "PriSynx Games"
+    override val supportedTypes = setOf(TvType.Others)
+    override var lang = "it"
+    override val hasMainPage = true
+    override val hasDownloadSupport = false
+
+    private val mapper = ObjectMapper()
+    private val cache = ConcurrentHashMap<String, GameItem>()
+    @Volatile
+    private var lastFetchAt = 0L
+    @Volatile
+    private var lastSource = ""
+    @Volatile
+    private var remoteGames: List<GameItem> = emptyList()
+
+    private val builtinGames = listOf(
+        GameItem(
+            id = "builtin_2048",
+            title = "2048 (D-Pad / Touch)",
+            platform = "Homebrew HTML5",
+            core = "html5",
+            romUrl = "",
+            description = "Gioco 2048 integrato, usabile subito con il telecomando TV o touch (test rapido WebView).",
+            builtin = "2048"
+        )
+    )
+
+    private companion object {
+        val ROM_EXTS = setOf(
+            "zip", "7z", "nes", "fds", "unf", "smc", "sfc", "fig",
+            "gb", "gbc", "gba", "md", "gen", "bin", "smd"
+        )
+        val GITHUB_RE = Regex(
+            """^(?:https?://(?:www\.)?github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/tree/([^/?#]+))?/?$""",
+            RegexOption.IGNORE_CASE
+        )
+        val FOLDER_MAP = listOf(
+            "neogeo" to ("Neo Geo" to "arcade"),
+            "neo geo" to ("Neo Geo" to "arcade"),
+            "neo-geo" to ("Neo Geo" to "arcade"),
+            "megadrive" to ("Mega Drive" to "segaMD"),
+            "mega drive" to ("Mega Drive" to "segaMD"),
+            "genesis" to ("Mega Drive" to "segaMD"),
+            "snes" to ("SNES" to "snes"),
+            "nes" to ("NES" to "nes"),
+            "gbc" to ("Game Boy Color" to "gb"),
+            "gba" to ("Game Boy Advance" to "gba"),
+            "gb" to ("Game Boy" to "gb"),
+            "aracade" to ("Arcade MAME" to "mame2003"),
+            "arcade" to ("Arcade MAME" to "mame2003"),
+            "mame" to ("Arcade MAME" to "mame2003")
+        )
+        val FBNEO_PREFIXES = listOf(
+            "mslug", "kof", "samsho", "fatfur", "msh", "hsf2", "sfz", "sfa",
+            "mvsc", "xmvsf", "dstlk", "vsav", "dino", "punish", "captcomm", "ffight"
+        )
+        val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
+    }
+
+    private suspend fun fetchCatalog(force: Boolean = false): List<GameItem> {
+        val source = GamesSettings.serverUrl
+        if (source.isBlank()) {
+            cache.clear()
+            builtinGames.forEach { cache[it.id] = it }
+            return builtinGames
+        }
+        val now = System.currentTimeMillis()
+        if (!force && source == lastSource && lastFetchAt > 0L && now - lastFetchAt < 60_000L && remoteGames.isNotEmpty()) {
+            return builtinGames + remoteGames
+        }
+
+        val gh = GITHUB_RE.matchEntire(source)
+        val fetched = if (gh != null) {
+            fetchFromGitHub(
+                owner = gh.groupValues[1],
+                repo = gh.groupValues[2],
+                branch = gh.groupValues[3].ifBlank { "HEAD" }
+            )
+        } else {
+            fetchFromCatalogJson(source)
+        }
+
+        if (fetched != null) {
+            remoteGames = fetched
+            lastFetchAt = now
+            lastSource = source
+        }
+        val all = builtinGames + remoteGames
+        cache.clear()
+        all.forEach { cache[it.id] = it }
+        return all
+    }
+
+    private suspend fun fetchFromGitHub(owner: String, repo: String, branch: String): List<GameItem>? {
+        val apiUrl = "https://api.github.com/repos/$owner/$repo/git/trees/${encPathSeg(branch)}?recursive=1"
+        val headers = mapOf(
+            "Accept" to "application/vnd.github+json",
+            "User-Agent" to "PriSynxGames/1.0"
+        )
+        val root = try {
+            val text = app.get(apiUrl, headers = headers).text
+            mapper.readTree(text)
+        } catch (_: Exception) {
+            return null
+        }
+        val tree = root.path("tree")
+        if (!tree.isArray) return null
+
+        val rawRef = if (branch == "HEAD") "HEAD" else branch
+        val rawBase = "https://raw.githubusercontent.com/$owner/$repo/$rawRef"
+        var neogeoBiosUrl: String? = GamesSettings.biosUrl.takeIf { it.isNotBlank() }
+
+        val entries = tree.filter { it.path("type").asText("") == "blob" }
+            .map { it.path("path").asText("") }
+            .filter { it.isNotBlank() }
+
+        for (p in entries) {
+            val fileName = p.substringAfterLast('/')
+            if (fileName.equals("neogeo.zip", ignoreCase = true)) {
+                neogeoBiosUrl = "$rawBase/${encodeRelPath(p)}"
+                break
+            }
+        }
+
+        val items = mutableListOf<GameItem>()
+        for (relPath in entries) {
+            val fileName = relPath.substringAfterLast('/')
+            if (fileName.equals("neogeo.zip", ignoreCase = true)) continue
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            if (ext !in ROM_EXTS) continue
+
+            val folder = if ('/' in relPath) relPath.substringBefore('/').lowercase() else ""
+            val stem = fileName.substringBeforeLast('.')
+            val (platform, core) = classify(folder, stem, ext)
+            val romUrl = "$rawBase/${encodeRelPath(relPath)}"
+            val biosUrl = if (platform == "Neo Geo" || core == "arcade") neogeoBiosUrl else null
+            val id = sha1(relPath).take(12)
+            items.add(
+                GameItem(
+                    id = id,
+                    title = prettyTitle(stem),
+                    platform = platform,
+                    core = core,
+                    romUrl = romUrl,
+                    biosUrl = biosUrl,
+                    description = "File: $relPath"
+                )
+            )
+        }
+        return items.sortedWith(compareBy({ it.platform }, { it.title.lowercase() }))
+    }
+
+    private suspend fun fetchFromCatalogJson(base: String): List<GameItem>? {
+        return try {
+            val url = if (base.endsWith(".json", true)) base else "$base/catalog.json"
+            val rootBase = base.substringBeforeLast("/catalog.json").trimEnd('/')
+            val text = app.get(url).text
+            val root = mapper.readTree(text)
+            val gamesNode = if (root.isArray) root else root.path("games")
+            val defaultBios = root.path("bios").path("neogeo").asText("")
+                .takeIf { it.isNotBlank() }
+                ?.let { resolveUrl(rootBase, it) }
+                ?: GamesSettings.biosUrl.takeIf { it.isNotBlank() }
+
+            gamesNode.mapNotNull { n ->
+                val id = n.path("id").asText("").trim().ifBlank { return@mapNotNull null }
+                val title = n.path("title").asText("").trim().ifBlank { id }
+                val platform = n.path("platform").asText("Retro").trim()
+                val core = n.path("core").asText("nes").trim()
+                val romRaw = n.path("rom").asText("").trim().ifBlank { return@mapNotNull null }
+                val romUrl = resolveUrl(rootBase, romRaw)
+                val biosRaw = n.path("bios").asText("").trim()
+                val biosUrl = when {
+                    biosRaw.isNotBlank() -> resolveUrl(rootBase, biosRaw)
+                    core.equals("arcade", true) || core.equals("fbneo", true) || platform.contains("neo", true) -> defaultBios
+                    else -> null
+                }
+                val poster = n.path("poster").asText("").trim().takeIf { it.isNotBlank() }?.let { resolveUrl(rootBase, it) }
+                val desc = n.path("description").asText("").trim().takeIf { it.isNotBlank() }
+                GameItem(id, title, platform, core, romUrl, biosUrl, poster, desc)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun classify(folderLower: String, stem: String, ext: String): Pair<String, String> {
+        val stemLower = stem.lowercase()
+        if (ext in setOf("sfc", "smc") || stemLower.contains("donkey kong country")) return "SNES" to "snes"
+        if (ext in setOf("nes", "fds")) return "NES" to "nes"
+        if (ext in setOf("gb", "gbc")) return "Game Boy" to "gb"
+        if (ext in setOf("md", "gen", "smd")) return "Mega Drive" to "segaMD"
+
+        var result = "Retro" to "arcade"
+        for ((key, pair) in FOLDER_MAP) {
+            if (folderLower.contains(key)) {
+                result = pair
+                break
+            }
+        }
+        if (result.second == "mame2003" && FBNEO_PREFIXES.any { stemLower.startsWith(it) }) {
+            result = result.first to "arcade"
+        }
+        return result
+    }
+
+    private fun prettyTitle(stem: String): String =
+        stem.replace(PARENS_RE, "").replace('_', ' ').trim().ifBlank { stem }
+
+    private fun encodeRelPath(path: String): String =
+        path.split('/').joinToString("/") { encPathSeg(it) }
+
+    private fun encPathSeg(seg: String): String =
+        URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+
+    private fun sha1(s: String): String =
+        MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun resolveUrl(base: String, raw: String): String =
+        if (raw.startsWith("http://") || raw.startsWith("https://")) raw
+        else "$base/${raw.trimStart('/')}"
+
+    private fun cardOf(game: GameItem): SearchResponse =
+        newMovieSearchResponse(game.title, "prisynxgames://${game.id}", TvType.Others, fix = false) {
+            posterUrl = game.posterUrl
+        }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (page > 1) return newHomePageResponse(emptyList(), false)
+        val games = fetchCatalog()
+        val rows = games.groupBy { it.platform }.map { (platform, list) ->
+            HomePageList(platform, list.map(::cardOf), isHorizontalImages = false)
+        }
+        return newHomePageResponse(rows, false)
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return emptyList()
+        return fetchCatalog()
+            .filter { it.title.lowercase().contains(q) || it.platform.lowercase().contains(q) }
+            .map(::cardOf)
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        val id = url.removePrefix("prisynxgames://").trim()
+        val game = cache[id] ?: fetchCatalog().firstOrNull { it.id == id }
+            ?: throw com.lagradost.cloudstream3.ErrorLoadingException("Gioco non trovato: $id")
+        val info = buildString {
+            append("Piattaforma: ${game.platform}\n")
+            append("Core EmulatorJS: ${game.core}\n")
+            if (!game.biosUrl.isNullOrBlank()) append("BIOS attivo: ${game.biosUrl.substringAfterLast('/')}\n")
+            if (!game.description.isNullOrBlank()) append("\n").append(game.description)
+            append("\n\nPremi Riproduci per avviare il gioco in WebView.")
+        }
+        return newMovieLoadResponse(game.title, url, TvType.Others, game.id) {
+            posterUrl = game.posterUrl
+            plot = info
+            tags = listOf(game.platform, game.core)
+        }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val id = data.trim()
+        val game = cache[id] ?: fetchCatalog().firstOrNull { it.id == id } ?: return false
+        val activity = CommonActivity.activity ?: return false
+        GameWebViewDialog.show(activity, game)
+        return true
+    }
+}

@@ -1,0 +1,85 @@
+package prisynx.games
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+
+object GameWebViewDialog {
+    @SuppressLint("SetJavaScriptEnabled")
+    fun show(activity: Activity, game: GameItem) {
+        val url = LocalGameServer.emulatorUrl(game)
+        Handler(Looper.getMainLooper()).post {
+            if (activity.isFinishing) return@post
+            val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            val root = FrameLayout(activity).apply {
+                setBackgroundColor(Color.BLACK)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            val webView = WebView(activity).apply {
+                setBackgroundColor(Color.BLACK)
+                isFocusable = true
+                isFocusableInTouchMode = true
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    allowFileAccess = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    cacheMode = WebSettings.LOAD_DEFAULT
+                }
+                webChromeClient = WebChromeClient()
+                webViewClient = WebViewClient()
+            }
+            root.addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            dialog.setContentView(root)
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+            // Guard BACK so a gamepad B button doesn't accidentally close an active game.
+            dialog.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    AlertDialog.Builder(activity)
+                        .setTitle(game.title)
+                        .setMessage("Vuoi uscire dal gioco? (Salva prima dallo menu dell'emulatore se serve)")
+                        .setPositiveButton("Esci") { _, _ -> dialog.dismiss() }
+                        .setNegativeButton("Riprendi", null)
+                        .show()
+                    true
+                } else {
+                    false
+                }
+            }
+            dialog.setOnDismissListener {
+                runCatching {
+                    webView.loadUrl("about:blank")
+                    webView.stopLoading()
+                    webView.destroy()
+                }
+            }
+            dialog.show()
+            webView.requestFocus()
+            webView.loadUrl(url)
+        }
+    }
+}
