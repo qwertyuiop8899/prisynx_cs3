@@ -387,7 +387,7 @@ var PLATFORM_COLORS = {
   "Game Boy Color": ["#0d9488", "#f0fdfa"],
   "Game Boy Advance": ["#4f46e5", "#eef2ff"]
 };
-var ORDER = ["Giochi HTML5", "Arcade MAME", "Neo Geo", "SNES", "NES", "Mega Drive", "Game Boy", "Game Boy Color", "Game Boy Advance"];
+var ORDER = ["Giochi HTML5", "cloudstream-games", "Arcade MAME", "Neo Geo", "SNES", "NES", "Mega Drive", "Game Boy", "Game Boy Color", "Game Boy Advance"];
 
 var allGames = [];
 var activeTab = "Tutte";

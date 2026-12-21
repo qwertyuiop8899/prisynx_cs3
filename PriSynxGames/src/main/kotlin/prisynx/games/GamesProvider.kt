@@ -52,7 +52,7 @@ class GamesProvider : MainAPI() {
     init {
         latestInstance = this
         LocalGameServer.gamesProvider = {
-            builtinGames.filter { it.builtin != "menu" } + remoteGames
+            builtinGames.filter { it.builtin != "menu" } + AyuGames.games + remoteGames
         }
         LocalGameServer.onReloadCatalog = {
             lastFetchAt = 0L
@@ -112,6 +112,7 @@ class GamesProvider : MainAPI() {
         val PLATFORM_ORDER = listOf(
             "Sala Giochi",
             "Giochi HTML5",
+            AyuGames.PLATFORM,
             "Arcade MAME",
             "Neo Geo",
             "SNES",
@@ -185,12 +186,13 @@ class GamesProvider : MainAPI() {
         val source = GamesSettings.serverUrl
         if (source.isBlank()) {
             cache.clear()
-            builtinGames.forEach { cache[it.id] = it }
-            return builtinGames
+            val local = builtinGames + AyuGames.games
+            local.forEach { cache[it.id] = it }
+            return local
         }
         val now = System.currentTimeMillis()
         if (!force && source == lastSource && lastFetchAt > 0L && now - lastFetchAt < 60_000L && remoteGames.isNotEmpty()) {
-            return builtinGames + remoteGames
+            return builtinGames + AyuGames.games + remoteGames
         }
 
         val gh = GITHUB_RE.matchEntire(source)
@@ -209,7 +211,7 @@ class GamesProvider : MainAPI() {
             lastFetchAt = now
             lastSource = source
         }
-        val all = builtinGames + remoteGames
+        val all = builtinGames + AyuGames.games + remoteGames
         cache.clear()
         all.forEach { cache[it.id] = it }
         return all
@@ -350,6 +352,7 @@ class GamesProvider : MainAPI() {
     private fun platformSlug(platform: String): String = when (platform) {
         "Sala Giochi" -> "sala-giochi"
         "Giochi HTML5" -> "html5"
+        AyuGames.PLATFORM -> AyuGames.PLATFORM
         "Arcade MAME" -> "mame"
         "Neo Geo" -> "neogeo"
         "SNES" -> "snes"
@@ -408,7 +411,11 @@ class GamesProvider : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val game = findGame(url)
             ?: throw com.lagradost.cloudstream3.ErrorLoadingException("Gioco non trovato: $url")
-        val info = buildString {
+        val info = if (AyuGames.isAyu(game)) buildString {
+            append("Categoria: ${game.platform} (Ayu CloudStream Games)\n")
+            if (!game.description.isNullOrBlank()) append("\n").append(game.description)
+            append("\n\nPremi Riproduci per avviare il gioco (primo avvio: download del pacchetto originale).")
+        } else buildString {
             append("Piattaforma: ${game.platform}\n")
             append("Core EmulatorJS: ${game.core}\n")
             append("Stile Comandi Touch: ${GamesSettings.touchStyle}\n")
@@ -420,7 +427,7 @@ class GamesProvider : MainAPI() {
         return newMovieLoadResponse(game.title, canonicalUrl, TvType.Others, game.id) {
             posterUrl = posterFor(game)
             plot = info
-            tags = listOf(game.platform, game.core)
+            tags = if (AyuGames.isAyu(game)) listOf(game.platform) else listOf(game.platform, game.core)
         }
     }
 
@@ -435,6 +442,10 @@ class GamesProvider : MainAPI() {
             fetchCatalog(force = true)
         }
         val activity = CommonActivity.activity ?: return false
+        if (AyuGames.isAyu(game)) {
+            AyuGames.launch(activity, game)
+            return true
+        }
         GameWebViewDialog.show(activity, game)
         return true
     }

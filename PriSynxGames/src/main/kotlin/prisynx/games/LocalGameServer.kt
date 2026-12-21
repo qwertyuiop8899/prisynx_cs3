@@ -94,6 +94,7 @@ object LocalGameServer {
     fun emulatorUrl(game: GameItem): String {
         val base = ensureStarted()
         if (game.builtin == "menu") return "$base/menu.html"
+        if (AyuGames.isAyu(game)) return "$base/ayu/${encPathSeg(game.id)}"
         if (!game.builtin.isNullOrBlank()) return "$base/builtin/${encPathSeg(game.builtin)}.html"
         val q = buildString {
             append("id=").append(enc(game.id))
@@ -144,6 +145,15 @@ object LocalGameServer {
                             out, 200, "application/json; charset=utf-8",
                             json.toByteArray(Charsets.UTF_8), headOnly = isHead
                         )
+                    }
+                    path.startsWith("/ayu/") -> {
+                        val id = path.removePrefix("/ayu/").trimEnd('/').trim()
+                        val game = AyuGames.games.firstOrNull { it.id == id }
+                        val activity = com.lagradost.cloudstream3.CommonActivity.activity
+                        if (!isHead && game != null && activity != null) AyuGames.launch(activity, game)
+                        val html = "<!doctype html><meta charset=utf-8><body style=\"background:#09071a\">" +
+                            "<script>setTimeout(function(){history.length>1?history.back():location.replace('/menu.html')},300)</script>"
+                        sendBytes(out, if (game != null) 200 else 404, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
                     }
                     path == "/api/settings" -> handleSettingsApi(method, input, contentLength, out, isHead)
                     path == "/api/cache/clear" -> {
@@ -792,6 +802,7 @@ object LocalGameServer {
 
     private fun posterTheme(slug: String): PosterTheme = when (slug.lowercase()) {
         "sala-giochi" -> PosterTheme("#1e1b4b", "#09071a", "#facc15", "ARCADE", "PAC-MAN MENU", "PRISYNX")
+        "cloudstream-games" -> PosterTheme("#831843", "#1a0610", "#f472b6", "CS3", "GAMES", "AYU")
         "html5", "giochi-html5" -> PosterTheme("#3b0764", "#110722", "#c084fc", "HTML5", "INTEGRATI", "PRISYNX")
         "mame", "arcade-mame" -> PosterTheme("#7c2d12", "#140905", "#fb923c", "MAME", "ARCADE", "COIN-OP")
         "neogeo", "neo-geo" -> PosterTheme("#78350f", "#140b03", "#fbbf24", "NEO GEO", "SNK", "MVS / AES")
