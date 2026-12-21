@@ -142,8 +142,7 @@ suspend fun resolveUprot(link: String, sessionUa: String = getRandomUa()): Uprot
                 val html = maxstreamPage(fresh, sessionUa)
                 media = html?.let(::m3u8FromPlayer)
                 if (media != null) storePlayer(key, fresh)
-                // Same VID behind the captcha: a deleted file must not burn a captcha call.
-                else if (html != null && DEAD_FILE.containsMatchIn(html)) return null
+                // Il VID in cache puo' essere stato sostituito dietro lo stesso link uprot: prosegui con unlockUprot().
             }
         }
     }
@@ -448,7 +447,6 @@ private suspend fun maxstreamPlayerUrl(uprotsUrl: String, ua: String): String? {
     }
 }
 
-private val DEAD_FILE = Regex("not longer available|has been deleted", RegexOption.IGNORE_CASE)
 private val DEMO_FILE = Regex("eh4zhfx737al|cookie\\(\\s*['\"]file_id['\"]\\s*,\\s*['\"]7['\"]", RegexOption.IGNORE_CASE)
 
 private fun isMaxstreamDemo(html: String?): Boolean =

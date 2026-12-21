@@ -2,7 +2,7 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
 }
 
-version = 7
+version = 8
 
 cloudstream {
     description = "OnlineSerieTV: film e serie TV WordPress via MaxStream."
