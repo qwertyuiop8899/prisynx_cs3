@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import kotlinx.coroutines.runBlocking
+import org.jsoup.Jsoup
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -146,9 +147,15 @@ class GamesProvider : MainAPI() {
             "arcade" to ("Arcade MAME" to "mame2003_plus"),
             "mame" to ("Arcade MAME" to "mame2003_plus")
         )
+        private val CPS2_PREFIXES = listOf(
+            "hsf2", "mshvsf", "mvsc", "xmvsf", "sfa", "sfz", "vsav",
+            "dstlk", "avsp", "ddsom", "ddtod", "progear", "19xx", "gigawing", "msh"
+        )
+        private val CPS1_PREFIXES = listOf(
+            "dino", "punish", "captcomm", "ffight", "sf2"
+        )
         private val FBNEO_PREFIXES = listOf(
-            "mslug", "kof", "samsho", "fatfur", "msh", "hsf2", "sfz", "sfa",
-            "mvsc", "xmvsf", "dstlk", "vsav", "dino", "punish", "captcomm", "ffight", "megaman"
+            "mslug", "kof", "samsho", "fatfur"
         )
         private val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
 
@@ -210,6 +217,12 @@ class GamesProvider : MainAPI() {
             remoteGames = fetched
             lastFetchAt = now
             lastSource = source
+            saveCatalogCache(source, fetched)
+        } else if (remoteGames.isEmpty()) {
+            loadCatalogCache(source)?.let {
+                remoteGames = it
+                lastSource = source
+            }
         }
         val all = builtinGames + AyuGames.games + remoteGames
         cache.clear()
@@ -221,24 +234,27 @@ class GamesProvider : MainAPI() {
         val apiUrl = "https://api.github.com/repos/$owner/$repo/git/trees/${encPathSeg(branch)}?recursive=1"
         val headers = mapOf(
             "Accept" to "application/vnd.github+json",
-            "User-Agent" to "PriSynxGames/3.0"
+            "User-Agent" to "PriSynxGames/5.0"
         )
-        val root = try {
-            val text = app.get(apiUrl, headers = headers).text
-            mapper.readTree(text)
-        } catch (_: Exception) {
-            return null
+        val entries: List<String> = run {
+            val apiEntries = try {
+                val resp = app.get(apiUrl, headers = headers)
+                val root = if (resp.code in 200..299) mapper.readTree(resp.text) else null
+                val tree = root?.path("tree")
+                if (tree != null && tree.isArray) {
+                    tree.filter { it.path("type").asText("") == "blob" }
+                        .map { it.path("path").asText("") }
+                        .filter { it.isNotBlank() }
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+            apiEntries ?: fetchFromGitHubHtml(owner, repo, branch) ?: return null
         }
-        val tree = root.path("tree")
-        if (!tree.isArray) return null
 
         val rawRef = if (branch == "HEAD") "HEAD" else branch
         val rawBase = "https://raw.githubusercontent.com/$owner/$repo/$rawRef"
         var neogeoBiosUrl: String? = GamesSettings.biosUrl.takeIf { it.isNotBlank() }
-
-        val entries = tree.filter { it.path("type").asText("") == "blob" }
-            .map { it.path("path").asText("") }
-            .filter { it.isNotBlank() }
 
         for (p in entries) {
             val fileName = p.substringAfterLast('/')
@@ -276,6 +292,99 @@ class GamesProvider : MainAPI() {
             )
         }
         return items.sortedWith(compareBy({ it.platform }, { it.title.lowercase() }))
+    }
+
+    private suspend fun fetchFromGitHubHtml(owner: String, repo: String, branch: String): List<String>? {
+        val rootUrl = if (branch == "HEAD") {
+            "https://github.com/$owner/$repo"
+        } else {
+            "https://github.com/$owner/$repo/tree/${encPathSeg(branch)}"
+        }
+        val refSeg = encPathSeg(branch.ifBlank { "HEAD" })
+        val rootPairs = parseGitHubHtmlTree(rootUrl) ?: return null
+        val files = mutableListOf<String>()
+        val dirs = mutableListOf<String>()
+        for ((p, isDir) in rootPairs) {
+            if (isDir) dirs.add(p) else files.add(p)
+        }
+        for (dir in dirs) {
+            val subUrl = "https://github.com/$owner/$repo/tree/$refSeg/${encodeRelPath(dir)}"
+            val subPairs = parseGitHubHtmlTree(subUrl).orEmpty()
+            for ((p, isDir) in subPairs) {
+                if (!isDir && p.startsWith("$dir/")) files.add(p)
+            }
+        }
+        return files.distinct().takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun parseGitHubHtmlTree(pageUrl: String): List<Pair<String, Boolean>>? {
+        return try {
+            val html = app.get(pageUrl, headers = mapOf("User-Agent" to "Mozilla/5.0")).text
+            val doc = Jsoup.parse(html)
+            for (el in doc.select("script[type=application/json]")) {
+                val txt = el.data()
+                if (!txt.contains("\"contentType\"")) continue
+                val node = runCatching { mapper.readTree(txt) }.getOrNull() ?: continue
+                val payload = node.path("payload")
+                val itemsNode = sequenceOf(
+                    payload.path("tree").path("items"),
+                    payload.path("codeViewTreeRoute").path("tree").path("items"),
+                    payload.path("codeViewRepoRoute").path("tree").path("items")
+                ).firstOrNull { it.isArray && it.size() > 0 } ?: continue
+                return itemsNode.mapNotNull { item ->
+                    val path = item.path("path").asText("").trim()
+                    val ct = item.path("contentType").asText("")
+                    if (path.isBlank()) null else path to (ct == "directory")
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun saveCatalogCache(source: String, items: List<GameItem>) {
+        runCatching {
+            val root = mapper.createObjectNode()
+            root.put("source", source)
+            val arr = root.putArray("items")
+            for (g in items) {
+                val n = arr.addObject()
+                n.put("id", g.id)
+                n.put("title", g.title)
+                n.put("platform", g.platform)
+                n.put("core", g.core)
+                n.put("romUrl", g.romUrl)
+                g.biosUrl?.let { n.put("biosUrl", it) }
+                g.posterUrl?.let { n.put("posterUrl", it) }
+                g.description?.let { n.put("description", it) }
+            }
+            GamesSettings.catalogCacheFile().writeText(mapper.writeValueAsString(root))
+        }
+    }
+
+    private fun loadCatalogCache(source: String): List<GameItem>? {
+        return runCatching {
+            val f = GamesSettings.catalogCacheFile()
+            if (!f.exists()) return null
+            val root = mapper.readTree(f.readText())
+            if (root.path("source").asText("") != source) return null
+            val arr = root.path("items")
+            if (!arr.isArray) return null
+            arr.mapNotNull { n ->
+                val id = n.path("id").asText("").ifBlank { return@mapNotNull null }
+                GameItem(
+                    id = id,
+                    title = n.path("title").asText(id),
+                    platform = n.path("platform").asText("Retro"),
+                    core = n.path("core").asText("arcade"),
+                    romUrl = n.path("romUrl").asText("").ifBlank { return@mapNotNull null },
+                    biosUrl = n.path("biosUrl").asText("").takeIf { it.isNotBlank() },
+                    posterUrl = n.path("posterUrl").asText("").takeIf { it.isNotBlank() },
+                    description = n.path("description").asText("").takeIf { it.isNotBlank() }
+                )
+            }
+        }.getOrNull()
     }
 
     private suspend fun fetchFromCatalogJson(base: String): List<GameItem>? {
@@ -326,8 +435,13 @@ class GamesProvider : MainAPI() {
                 break
             }
         }
-        if (result.second == "mame2003_plus" && FBNEO_PREFIXES.any { stemLower.startsWith(it) }) {
-            result = result.first to "arcade"
+        if (result.second == "mame2003_plus") {
+            result = when {
+                CPS2_PREFIXES.any { stemLower.startsWith(it) } -> result.first to "fbalpha2012_cps2"
+                CPS1_PREFIXES.any { stemLower.startsWith(it) } -> result.first to "fbalpha2012_cps1"
+                FBNEO_PREFIXES.any { stemLower.startsWith(it) } -> result.first to "arcade"
+                else -> result
+            }
         }
         return result
     }

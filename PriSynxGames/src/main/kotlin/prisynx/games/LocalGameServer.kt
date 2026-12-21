@@ -38,6 +38,7 @@ object LocalGameServer {
     private val lock = Any()
     private val pool = Executors.newCachedThreadPool()
     private val posterPngCache = ConcurrentHashMap<String, ByteArray>()
+    private val downloadLocks = ConcurrentHashMap<String, Any>()
 
     @Volatile
     var gamesProvider: (() -> List<GameItem>)? = null
@@ -57,8 +58,8 @@ object LocalGameServer {
 
     private val http by lazy {
         (runCatching { app.baseClient }.getOrNull() ?: OkHttpClient()).newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(240, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -111,7 +112,7 @@ object LocalGameServer {
     private fun handle(socket: Socket) {
         socket.use { s ->
             try {
-                s.soTimeout = 60_000
+                s.soTimeout = 300_000
                 val input = s.getInputStream()
                 val out = BufferedOutputStream(s.getOutputStream())
                 val requestLine = readLine(input) ?: return
@@ -466,29 +467,38 @@ object LocalGameServer {
         val name = fixedName?.replace(Regex("[^A-Za-z0-9_.-]"), "_")?.takeIf { it.isNotBlank() }
             ?: "${sha256(url)}.$ext"
         val dest = File(dir, name)
-        if (dest.exists() && dest.length() > 0L) return dest
+        val fileLock = downloadLocks.getOrPut(dest.absolutePath) { Any() }
+        synchronized(fileLock) {
+            if (dest.exists() && dest.length() > 0L) return dest
 
-        val tmp = File(dir, "$name.part")
-        return try {
-            val req = Request.Builder().url(url).build()
-            http.newCall(req).execute().use { res ->
-                if (res.code !in 200..299) return null
-                tmp.outputStream().use { fos ->
-                    res.body.byteStream().copyTo(fos)
+            val tmp = File(dir, "$name.part")
+            tmp.delete()
+            return try {
+                val req = Request.Builder().url(url).build()
+                http.newCall(req).execute().use { res ->
+                    if (res.code !in 200..299) return null
+                    tmp.outputStream().use { fos ->
+                        res.body.byteStream().copyTo(fos)
+                    }
                 }
-            }
-            if (tmp.length() <= 0L) {
+                val isZip = ext.equals("zip", true) || fixedName?.endsWith(".zip", true) == true
+                if (tmp.length() <= 0L || (isZip && !hasZipHeader(tmp))) {
+                    tmp.delete()
+                    null
+                } else {
+                    tmp.renameTo(dest)
+                    dest
+                }
+            } catch (_: Exception) {
                 tmp.delete()
                 null
-            } else {
-                tmp.renameTo(dest)
-                dest
             }
-        } catch (_: Exception) {
-            tmp.delete()
-            null
         }
     }
+
+    private fun hasZipHeader(file: File): Boolean = runCatching {
+        file.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+    }.getOrDefault(false)
 
     private fun sendBytes(
         out: OutputStream,
@@ -621,7 +631,9 @@ object LocalGameServer {
 
     private fun customGamepadJson(core: String, touchStyle: String): String {
         val leftType = if (touchStyle == GamesSettings.TOUCH_NEON) "zone" else "dpad"
-        val isArcade = core.lowercase() in setOf("arcade", "fbneo", "mame2003", "mame2003_plus")
+        val isArcade = core.lowercase() in setOf(
+            "arcade", "fbneo", "mame2003", "mame2003_plus", "fbalpha2012_cps1", "fbalpha2012_cps2"
+        )
         val selectLabel = if (isArcade) "Coin" else "Select"
         val rightButtons = when (core.lowercase()) {
             "nes" -> """
@@ -705,11 +717,9 @@ object LocalGameServer {
         val localBios = if (biosUrl.isNotBlank()) "/neogeo.zip" else ""
         val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
         val vgSettingJs = if (touchStyle == GamesSettings.TOUCH_OFF) "undefined" else customGamepadJson(core, touchStyle)
-        val defaultOptsJs = if (touchStyle == GamesSettings.TOUCH_OFF) {
-            """{"virtual-gamepad":"disabled"}"""
-        } else {
-            """{"virtual-gamepad":"enabled"}"""
-        }
+        val vgOpt = if (touchStyle == GamesSettings.TOUCH_OFF) "disabled" else "enabled"
+        val defaultOptsJs =
+            """{"virtual-gamepad":"$vgOpt","mame2003-plus_skip_disclaimer":"enabled","mame2003-plus_skip_warnings":"enabled"}"""
         return """
             <!DOCTYPE html>
             <html lang="it">

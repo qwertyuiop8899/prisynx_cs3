@@ -120,6 +120,11 @@ object GamesSettings {
         return File(base, "prisynx_games_posters").apply { mkdirs() }
     }
 
+    fun catalogCacheFile(): File {
+        val base = appContext?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
+        return File(base, "prisynx_games_catalog.json")
+    }
+
     fun savesDir(): File {
         val base = appContext?.filesDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
         return File(base, "prisynx_games_saves").apply { mkdirs() }
