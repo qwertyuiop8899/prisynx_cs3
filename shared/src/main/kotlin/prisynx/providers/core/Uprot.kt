@@ -518,7 +518,17 @@ private fun uprotKey(link: String): String? = Regex(
 
 private suspend fun cachedPlayer(key: String?): String? {
     if (key.isNullOrBlank()) return null
-    for (base in listOf(UC_URL, UC_PEER)) {
+    val live = maxstreamPrefixes().firstOrNull()
+    var fallback: String? = null
+    val workers = listOf(
+        UC_URL,
+        UC_PEER,
+        "https://upcaptcha-nuvio.alias-1-trimming112.workers.dev",
+        "https://upcaptcha-nuvio.cmax24.workers.dev",
+        "https://upcaptcha-nuvio.leanhhu061208-775.workers.dev",
+        "https://upcaptcha-nuvio.openlellino.workers.dev"
+    ).distinct()
+    for (base in workers) {
         val response = try {
             net.get(
                 "$base/player?k=${enc(key)}",
@@ -530,9 +540,12 @@ private suspend fun cachedPlayer(key: String?): String? {
         }
         val data = runCatching { json.readTree(response.text) }.getOrNull() ?: continue
         val player = data.path("player").asText("")
-        if (MS_PLAYER.matches(player)) return player
+        if (!MS_PLAYER.matches(player)) continue
+        val prefix = MS_PLAYER_PARTS.find(player)?.groupValues?.get(1)
+        if (live == null || prefix == live) return player
+        if (fallback == null) fallback = player
     }
-    return null
+    return fallback
 }
 
 private suspend fun storePlayer(key: String?, player: String) {
