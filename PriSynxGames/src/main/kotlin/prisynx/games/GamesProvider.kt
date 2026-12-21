@@ -48,19 +48,73 @@ class GamesProvider : MainAPI() {
     @Volatile
     private var remoteGames: List<GameItem> = emptyList()
 
+    init {
+        LocalGameServer.gamesProvider = {
+            builtinGames.filter { it.builtin != "menu" } + remoteGames
+        }
+    }
+
     private val builtinGames = listOf(
         GameItem(
-            id = "builtin_2048",
-            title = "2048 (D-Pad / Touch)",
-            platform = "Homebrew HTML5",
+            id = "builtin_menu",
+            title = "🕹️ Sala Giochi (Menu Arcade)",
+            platform = "Sala Giochi",
+            core = "arcade",
+            romUrl = "",
+            description = "Apre il menu arcade a schermo intero con sfondo Pac-Man animato, tab piattaforme ordinate, ricerca live e navigazione D-Pad/TV.",
+            builtin = "menu"
+        ),
+        GameItem(
+            id = "builtin_pacmaze",
+            title = "Pac-Maze Mini",
+            platform = "Giochi HTML5",
             core = "html5",
             romUrl = "",
-            description = "Gioco 2048 integrato, usabile subito con il telecomando TV o touch (test rapido WebView).",
+            description = "Labirinto arcade originale con fantasmi e palline, compatibile con D-Pad/frecce e touch.",
+            builtin = "pacmaze"
+        ),
+        GameItem(
+            id = "builtin_snake",
+            title = "Snake Neon",
+            platform = "Giochi HTML5",
+            core = "html5",
+            romUrl = "",
+            description = "Classico Snake in stile neon con record locale e supporto D-Pad/touch.",
+            builtin = "snake"
+        ),
+        GameItem(
+            id = "builtin_breakout",
+            title = "Breakout Neon",
+            platform = "Giochi HTML5",
+            core = "html5",
+            romUrl = "",
+            description = "Rompi-mattoni neon arcade con controlli destra/sinistra da telecomando TV o touch.",
+            builtin = "breakout"
+        ),
+        GameItem(
+            id = "builtin_2048",
+            title = "2048",
+            platform = "Giochi HTML5",
+            core = "html5",
+            romUrl = "",
+            description = "Gioco 2048 integrato con record locale, usabile subito con telecomando TV o touch.",
             builtin = "2048"
         )
     )
 
     private companion object {
+        val PLATFORM_ORDER = listOf(
+            "Sala Giochi",
+            "Giochi HTML5",
+            "Arcade MAME",
+            "Neo Geo",
+            "SNES",
+            "NES",
+            "Mega Drive",
+            "Game Boy",
+            "Game Boy Color",
+            "Game Boy Advance"
+        )
         val ROM_EXTS = setOf(
             "zip", "7z", "nes", "fds", "unf", "smc", "sfc", "fig",
             "gb", "gbc", "gba", "md", "gen", "bin", "smd"
@@ -256,17 +310,37 @@ class GamesProvider : MainAPI() {
         if (raw.startsWith("http://") || raw.startsWith("https://")) raw
         else "$base/${raw.trimStart('/')}"
 
+    private fun platformSlug(platform: String): String = when (platform) {
+        "Sala Giochi" -> "sala-giochi"
+        "Giochi HTML5" -> "html5"
+        "Arcade MAME" -> "mame"
+        "Neo Geo" -> "neogeo"
+        "SNES" -> "snes"
+        "NES" -> "nes"
+        "Mega Drive" -> "megadrive"
+        "Game Boy" -> "gb"
+        "Game Boy Color" -> "gbc"
+        "Game Boy Advance" -> "gba"
+        else -> platform.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "retro" }
+    }
+
+    private fun posterFor(game: GameItem): String =
+        game.posterUrl ?: "${LocalGameServer.ensureStarted()}/poster/${platformSlug(game.platform)}.png"
+
     private fun cardOf(game: GameItem): SearchResponse =
         newMovieSearchResponse(game.title, "prisynxgames://${game.id}", TvType.Others, fix = false) {
-            posterUrl = game.posterUrl
+            posterUrl = posterFor(game)
         }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page > 1) return newHomePageResponse(emptyList(), false)
         val games = fetchCatalog()
-        val rows = games.groupBy { it.platform }.map { (platform, list) ->
-            HomePageList(platform, list.map(::cardOf), isHorizontalImages = false)
-        }
+        val rows = games.groupBy { it.platform }
+            .entries
+            .sortedWith(compareBy({ PLATFORM_ORDER.indexOf(it.key).let { i -> if (i == -1) 99 else i } }, { it.key }))
+            .map { (platform, list) ->
+                HomePageList(platform, list.map(::cardOf), isHorizontalImages = false)
+            }
         return newHomePageResponse(rows, false)
     }
 
@@ -290,7 +364,7 @@ class GamesProvider : MainAPI() {
             append("\n\nPremi Riproduci per avviare il gioco in WebView.")
         }
         return newMovieLoadResponse(game.title, url, TvType.Others, game.id) {
-            posterUrl = game.posterUrl
+            posterUrl = posterFor(game)
             plot = info
             tags = listOf(game.platform, game.core)
         }
@@ -304,6 +378,9 @@ class GamesProvider : MainAPI() {
     ): Boolean {
         val id = data.trim()
         val game = cache[id] ?: fetchCatalog().firstOrNull { it.id == id } ?: return false
+        if (game.builtin == "menu" && remoteGames.isEmpty()) {
+            fetchCatalog()
+        }
         val activity = CommonActivity.activity ?: return false
         GameWebViewDialog.show(activity, game)
         return true

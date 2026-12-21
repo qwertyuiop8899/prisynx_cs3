@@ -59,12 +59,15 @@ object GameWebViewDialog {
             // Guard BACK so a gamepad B button doesn't accidentally close an active game.
             dialog.setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    AlertDialog.Builder(activity)
+                    val builder = AlertDialog.Builder(activity)
                         .setTitle(game.title)
-                        .setMessage("Vuoi uscire dal gioco? (Salva prima dallo menu dell'emulatore se serve)")
+                        .setMessage("Vuoi uscire dal gioco? (Salva prima dal menu dell'emulatore se serve)")
                         .setPositiveButton("Esci") { _, _ -> dialog.dismiss() }
                         .setNegativeButton("Riprendi", null)
-                        .show()
+                    if (webView.canGoBack()) {
+                        builder.setNeutralButton("Torna al menu") { _, _ -> webView.goBack() }
+                    }
+                    builder.show()
                     true
                 } else {
                     false

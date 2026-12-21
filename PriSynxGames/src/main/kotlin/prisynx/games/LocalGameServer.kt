@@ -1,9 +1,18 @@
 package prisynx.games
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import com.lagradost.cloudstream3.app
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -13,6 +22,7 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +36,10 @@ object LocalGameServer {
     private const val PREFERRED_PORT = 18765
     private val lock = Any()
     private val pool = Executors.newCachedThreadPool()
+    private val posterPngCache = ConcurrentHashMap<String, ByteArray>()
+
+    @Volatile
+    var gamesProvider: (() -> List<GameItem>)? = null
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -68,9 +82,12 @@ object LocalGameServer {
         }
     }
 
+    fun menuUrl(): String = "${ensureStarted()}/menu.html"
+
     fun emulatorUrl(game: GameItem): String {
         val base = ensureStarted()
-        if (game.builtin == "2048") return "$base/builtin/2048.html"
+        if (game.builtin == "menu") return "$base/menu.html"
+        if (!game.builtin.isNullOrBlank()) return "$base/builtin/${enc(game.builtin)}.html"
         val q = buildString {
             append("id=").append(enc(game.id))
             append("&core=").append(enc(game.core))
@@ -109,7 +126,33 @@ object LocalGameServer {
                 val query = parseQuery(target.substringAfter('?', ""))
 
                 when {
-                    path == "/builtin/2048.html" -> sendBytes(out, 200, "text/html; charset=utf-8", HTML_2048.toByteArray())
+                    path == "/menu.html" -> sendBytes(
+                        out, 200, "text/html; charset=utf-8",
+                        ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8)
+                    )
+                    path == "/api/games" -> {
+                        val json = buildGamesJson(gamesProvider?.invoke().orEmpty())
+                        sendBytes(out, 200, "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+                    }
+                    path.startsWith("/builtin/") -> {
+                        val id = path.removePrefix("/builtin/").removeSuffix(".html")
+                        val html = BuiltinGamesHtml.byId(id)
+                        if (html == null) {
+                            sendBytes(out, 404, "text/plain; charset=utf-8", "Game not found".toByteArray())
+                        } else {
+                            sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    path.startsWith("/poster/") && path.endsWith(".svg") -> {
+                        val slug = path.removePrefix("/poster/").removeSuffix(".svg")
+                        val svg = buildPosterSvg(slug)
+                        sendBytes(out, 200, "image/svg+xml; charset=utf-8", svg.toByteArray(Charsets.UTF_8))
+                    }
+                    path.startsWith("/poster/") && path.endsWith(".png") -> {
+                        val slug = path.removePrefix("/poster/").removeSuffix(".png")
+                        val png = posterPngCache.getOrPut(slug) { buildPosterPng(slug) }
+                        sendBytes(out, 200, "image/png", png)
+                    }
                     path == "/emulator.html" -> {
                         val html = buildEmulatorHtml(
                             id = query["id"].orEmpty(),
@@ -321,80 +364,183 @@ object LocalGameServer {
         """.trimIndent()
     }
 
-    private const val HTML_2048 = """
-        <!DOCTYPE html>
-        <html lang="it">
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-          <title>2048</title>
-          <style>
-            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #14121f; color: #f3f1ff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
-            .hdr { display: flex; gap: 24px; align-items: center; margin-bottom: 14px; font-size: 20px; }
-            .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; background: #26213d; padding: 10px; border-radius: 12px; width: min(86vw, 72vh); height: min(86vw, 72vh); box-sizing: border-box; }
-            .cell { display: flex; align-items: center; justify-content: center; border-radius: 8px; font-weight: 700; font-size: min(7vw, 6vh); background: #332c52; }
-            .hint { margin-top: 12px; font-size: 13px; color: #b7aedb; }
-          </style>
-        </head>
-        <body>
-          <div class="hdr"><strong>2048</strong><span id="sc">Punti: 0</span><span id="best">Best: 0</span></div>
-          <div class="grid" id="grid"></div>
-          <div class="hint">Usa frecce / D-Pad / swipe · Premi OK per nuova partita se fermo</div>
-          <script>
-            var g, score = 0, best = Number(localStorage.getItem("psg_2048_best") || 0);
-            var colors = {0:"#332c52",2:"#ede4ff",4:"#d8c4ff",8:"#b388ff",16:"#9c64ff",32:"#7c4dff",64:"#651fff",128:"#ffd54f",256:"#ffca28",512:"#ffb300",1024:"#ff8f00",2048:"#ff6f00"};
-            function init(){ g=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]; score=0; add(); add(); draw(); }
-            function add(){ var e=[]; for(var i=0;i<16;i++) if(!g[i]) e.push(i); if(e.length) g[e[Math.floor(Math.random()*e.length)]]=Math.random()<.9?2:4; }
-            function slide(row){
-              var r=row.filter(Boolean);
-              for(var i=0;i<r.length-1;i++){ if(r[i]===r[i+1]){ r[i]*=2; score+=r[i]; r.splice(i+1,1); } }
-              while(r.length<4) r.push(0);
-              return r;
+    private fun jsonEsc(s: String): String = buildString(s.length + 8) {
+        for (ch in s) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
             }
-            function move(dir){
-              var old=g.join(",");
-              for(var i=0;i<4;i++){
-                var row;
-                if(dir==="L") row=[g[i*4],g[i*4+1],g[i*4+2],g[i*4+3]];
-                if(dir==="R") row=[g[i*4+3],g[i*4+2],g[i*4+1],g[i*4]];
-                if(dir==="U") row=[g[i],g[i+4],g[i+8],g[i+12]];
-                if(dir==="D") row=[g[i+12],g[i+8],g[i+4],g[i]];
-                var nr=slide(row);
-                if(dir==="L") for(var j=0;j<4;j++) g[i*4+j]=nr[j];
-                if(dir==="R") for(var j=0;j<4;j++) g[i*4+3-j]=nr[j];
-                if(dir==="U") for(var j=0;j<4;j++) g[i+j*4]=nr[j];
-                if(dir==="D") for(var j=0;j<4;j++) g[i+(3-j)*4]=nr[j];
-              }
-              if(g.join(",")!==old){ add(); if(score>best){ best=score; localStorage.setItem("psg_2048_best",best); } draw(); }
-            }
-            function draw(){
-              var el=document.getElementById("grid"); el.innerHTML="";
-              for(var i=0;i<16;i++){
-                var v=g[i], d=document.createElement("div"); d.className="cell";
-                d.style.background=colors[v]||"#ff3d00";
-                d.style.color=(v===2||v===4||v===128||v===256)?"#1c172b":"#fff";
-                d.textContent=v||""; el.appendChild(d);
-              }
-              document.getElementById("sc").textContent="Punti: "+score;
-              document.getElementById("best").textContent="Best: "+best;
-            }
-            document.addEventListener("keydown", function(e){
-              if(e.key==="ArrowLeft"){e.preventDefault();move("L");}
-              else if(e.key==="ArrowRight"){e.preventDefault();move("R");}
-              else if(e.key==="ArrowUp"){e.preventDefault();move("U");}
-              else if(e.key==="ArrowDown"){e.preventDefault();move("D");}
-              else if(e.key==="Enter"){init();}
-            });
-            var tx=0,ty=0;
-            document.addEventListener("touchstart",function(e){tx=e.touches[0].clientX;ty=e.touches[0].clientY;});
-            document.addEventListener("touchend",function(e){
-              var dx=e.changedTouches[0].clientX-tx, dy=e.changedTouches[0].clientY-ty;
-              if(Math.max(Math.abs(dx),Math.abs(dy))<25) return;
-              if(Math.abs(dx)>Math.abs(dy)) move(dx>0?"R":"L"); else move(dy>0?"D":"U");
-            });
-            init();
-          </script>
-        </body>
-        </html>
-    """
+        }
+    }
+
+    private fun buildGamesJson(games: List<GameItem>): String = buildString {
+        append('[')
+        var first = true
+        for (g in games) {
+            if (g.builtin == "menu") continue
+            if (!first) append(',')
+            first = false
+            append('{')
+            append("\"id\":\"").append(jsonEsc(g.id)).append("\",")
+            append("\"title\":\"").append(jsonEsc(g.title)).append("\",")
+            append("\"platform\":\"").append(jsonEsc(g.platform)).append("\",")
+            append("\"core\":\"").append(jsonEsc(g.core)).append("\",")
+            append("\"bios\":").append(!g.biosUrl.isNullOrBlank()).append(',')
+            append("\"builtin\":").append(!g.builtin.isNullOrBlank()).append(',')
+            append("\"launchUrl\":\"").append(jsonEsc(emulatorUrl(g))).append('"')
+            append('}')
+        }
+        append(']')
+    }
+
+    private data class PosterTheme(
+        val topHex: String,
+        val botHex: String,
+        val accentHex: String,
+        val label: String,
+        val badge: String,
+        val sub: String
+    )
+
+    private fun posterTheme(slug: String): PosterTheme = when (slug.lowercase()) {
+        "sala-giochi" -> PosterTheme("#1e1b4b", "#09071a", "#facc15", "ARCADE", "PAC-MAN MENU", "PRISYNX")
+        "html5" -> PosterTheme("#3b0764", "#110722", "#c084fc", "HTML5", "INTEGRATI", "PRISYNX")
+        "mame" -> PosterTheme("#7c2d12", "#140905", "#fb923c", "MAME", "ARCADE", "COIN-OP")
+        "neogeo" -> PosterTheme("#78350f", "#140b03", "#fbbf24", "NEO GEO", "SNK", "MVS / AES")
+        "snes" -> PosterTheme("#312e81", "#0c0a21", "#a5b4fc", "SNES", "16-BIT", "SUPER")
+        "nes" -> PosterTheme("#7f1d1d", "#160606", "#f87171", "NES", "8-BIT", "CLASSIC")
+        "megadrive" -> PosterTheme("#0c4a6e", "#04111a", "#38bdf8", "MEGA", "DRIVE", "SEGA 16-BIT")
+        "gb" -> PosterTheme("#14532d", "#05140b", "#4ade80", "GAME BOY", "DOT MATRIX", "CLASSIC")
+        "gbc" -> PosterTheme("#115e59", "#041514", "#2dd4bf", "GAME BOY", "COLOR", "HANDHELD")
+        "gba" -> PosterTheme("#3730a3", "#0b0924", "#818cf8", "GBA", "32-BIT", "ADVANCE")
+        else -> PosterTheme("#1f2937", "#090c12", "#a78bfa", "RETRO", "GAME", "PRISYNX")
+    }
+
+    private fun buildPosterSvg(slug: String): String {
+        val t = posterTheme(slug)
+        return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 480" width="320" height="480">
+              <defs>
+                <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="${t.topHex}"/>
+                  <stop offset="100%" stop-color="${t.botHex}"/>
+                </linearGradient>
+              </defs>
+              <rect width="320" height="480" rx="22" fill="url(#bg)"/>
+              <rect x="16" y="16" width="288" height="448" rx="16" fill="none" stroke="${t.accentHex}" stroke-opacity="0.55" stroke-width="3"/>
+              <circle cx="160" cy="175" r="56" fill="${t.accentHex}" fill-opacity="0.16" stroke="${t.accentHex}" stroke-width="3"/>
+              <path d="M160 175 L200 150 A46 46 0 1 0 200 200 Z" fill="${t.accentHex}"/>
+              <circle cx="164" cy="154" r="5" fill="${t.botHex}"/>
+              <text x="160" y="290" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-weight="800" font-size="36" letter-spacing="2">${t.label}</text>
+              <text x="160" y="330" text-anchor="middle" fill="${t.accentHex}" font-family="sans-serif" font-weight="700" font-size="19" letter-spacing="3">${t.badge}</text>
+              <rect x="86" y="370" width="148" height="32" rx="16" fill="${t.accentHex}" fill-opacity="0.2" stroke="${t.accentHex}" stroke-opacity="0.6"/>
+              <text x="160" y="391" text-anchor="middle" fill="#e2e8f0" font-family="sans-serif" font-weight="700" font-size="13" letter-spacing="2">${t.sub}</text>
+            </svg>
+        """.trimIndent()
+    }
+
+    private fun buildPosterPng(slug: String): ByteArray {
+        val w = 320
+        val h = 480
+        val t = posterTheme(slug)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val accent = Color.parseColor(t.accentHex)
+        val top = Color.parseColor(t.topHex)
+        val bot = Color.parseColor(t.botHex)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), top, bot, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 22f, 22f, bgPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = accent
+            alpha = 140
+        }
+        canvas.drawRoundRect(RectF(16f, 16f, w - 16f, h - 16f), 16f, 16f, borderPaint)
+
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accent
+            alpha = 42
+        }
+        canvas.drawCircle(w / 2f, 175f, 60f, haloPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = accent
+            alpha = 200
+        }
+        canvas.drawCircle(w / 2f, 175f, 60f, ringPaint)
+
+        // Minimalist retro Pac-Man mark
+        val pacPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accent
+        }
+        val pacRect = RectF(w / 2f - 44f, 175f - 44f, w / 2f + 44f, 175f + 44f)
+        canvas.drawArc(pacRect, 32f, 296f, true, pacPaint)
+
+        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bot }
+        canvas.drawCircle(w / 2f + 4f, 152f, 5.5f, eyePaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#fef08a")
+            alpha = 210
+        }
+        canvas.drawCircle(w / 2f + 30f, 175f, 5f, dotPaint)
+        canvas.drawCircle(w / 2f + 46f, 175f, 4f, dotPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = if (t.label.length > 6) 32f else 38f
+        }
+        canvas.drawText(t.label, w / 2f, 292f, titlePaint)
+
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 20f
+        }
+        canvas.drawText(t.badge, w / 2f, 330f, badgePaint)
+
+        val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accent
+            alpha = 52
+        }
+        val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            color = accent
+            alpha = 165
+        }
+        val pill = RectF(74f, 368f, w - 74f, 404f)
+        canvas.drawRoundRect(pill, 18f, 18f, pillFill)
+        canvas.drawRoundRect(pill, 18f, 18f, pillStroke)
+
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#e2e8f0")
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 14f
+        }
+        canvas.drawText(t.sub, w / 2f, 391f, subPaint)
+
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 95, baos)
+        bmp.recycle()
+        return baos.toByteArray()
+    }
 }
