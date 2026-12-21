@@ -115,6 +115,11 @@ object GamesSettings {
         return File(base, "prisynx_games_bios").apply { mkdirs() }
     }
 
+    fun posterCacheDir(): File {
+        val base = appContext?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
+        return File(base, "prisynx_games_posters").apply { mkdirs() }
+    }
+
     fun savesDir(): File {
         val base = appContext?.filesDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
         return File(base, "prisynx_games_saves").apply { mkdirs() }
@@ -126,5 +131,6 @@ object GamesSettings {
     fun clearRomCache() {
         romCacheDir().listFiles()?.forEach { it.delete() }
         biosCacheDir().listFiles()?.forEach { it.delete() }
+        posterCacheDir().listFiles()?.forEach { it.delete() }
     }
 }

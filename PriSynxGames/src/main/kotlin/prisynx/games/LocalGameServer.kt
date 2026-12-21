@@ -198,6 +198,12 @@ object LocalGameServer {
                             sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
                         }
                     }
+                    path == "/poster/box" -> handlePosterBox(query, out, isHead)
+                    path.startsWith("/poster/game-") && path.endsWith(".png") -> {
+                        val gid = path.removePrefix("/poster/game-").removeSuffix(".png")
+                        val png = posterPngCache.getOrPut("game-$gid") { buildBuiltinPosterPng(gid) }
+                        sendBytes(out, 200, "image/png", png, headOnly = isHead)
+                    }
                     path.startsWith("/poster/") && path.endsWith(".svg") -> {
                         val slug = path.removePrefix("/poster/").removeSuffix(".svg")
                         val svg = buildPosterSvg(slug)
@@ -252,6 +258,106 @@ object LocalGameServer {
                 // Client disconnected
             }
         }
+    }
+
+    private fun handlePosterBox(query: Map<String, String>, out: OutputStream, isHead: Boolean) {
+        val fb = query["fb"].orEmpty().ifBlank { "retro" }
+        val directUrl = query["u"].orEmpty()
+        val title = query["t"].orEmpty()
+        val platform = query["p"].orEmpty()
+        val key = sha256("$directUrl|$title|$platform")
+        val dest = File(GamesSettings.posterCacheDir(), "$key.png")
+        if (dest.exists() && dest.length() > 0L) {
+            sendFile(out, dest, "image/png", headOnly = isHead)
+            return
+        }
+        val candidates = buildList {
+            if (directUrl.startsWith("http://") || directUrl.startsWith("https://")) add(directUrl)
+            else if (title.isNotBlank() && platform.isNotBlank()) addAll(BoxartCatalog.candidateUrls(title, platform))
+        }
+        for (url in candidates) {
+            val cached = fetchCached(url, GamesSettings.posterCacheDir(), fixedName = "$key.png")
+            if (cached != null && cached.exists() && cached.length() > 0L) {
+                sendFile(out, cached, "image/png", headOnly = isHead)
+                return
+            }
+        }
+        val fallback = posterPngCache.getOrPut("fb-$fb") { buildPosterPng(fb) }
+        sendBytes(out, 200, "image/png", fallback, headOnly = isHead)
+    }
+
+    private fun buildBuiltinPosterPng(id: String): ByteArray {
+        val w = 320
+        val h = 480
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+        val accent = Paint(Paint.ANTI_ALIAS_FLAG)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f }
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        when (id.lowercase()) {
+            "snake" -> {
+                bg.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.parseColor("#064e3b"), Color.parseColor("#030712"), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 22f, 22f, bg)
+                stroke.color = Color.parseColor("#34d399")
+                canvas.drawRoundRect(RectF(16f, 16f, w - 16f, h - 16f), 16f, 16f, stroke)
+                accent.color = Color.parseColor("#22c55e")
+                val segs = listOf(80f to 200f, 110f to 200f, 140f to 200f, 140f to 170f, 170f to 170f, 200f to 170f, 200f to 140f)
+                segs.forEach { (x, y) -> canvas.drawRoundRect(RectF(x, y, x + 26f, y + 26f), 6f, 6f, accent) }
+                accent.color = Color.parseColor("#f43f5e")
+                canvas.drawCircle(248f, 115f, 11f, accent)
+                txt.textSize = 36f; canvas.drawText("SNAKE", w / 2f, 305f, txt)
+                txt.textSize = 18f; txt.color = Color.parseColor("#34d399"); canvas.drawText("NEON ARCADE", w / 2f, 340f, txt)
+            }
+            "breakout" -> {
+                bg.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.parseColor("#4c1d95"), Color.parseColor("#09071a"), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 22f, 22f, bg)
+                stroke.color = Color.parseColor("#38bdf8")
+                canvas.drawRoundRect(RectF(16f, 16f, w - 16f, h - 16f), 16f, 16f, stroke)
+                val rowColors = listOf("#f43f5e", "#fb923c", "#facc15", "#22c55e", "#38bdf8")
+                rowColors.forEachIndexed { r, hex ->
+                    accent.color = Color.parseColor(hex)
+                    for (c in 0..4) {
+                        val bx = 42f + c * 48f; val by = 78f + r * 20f
+                        canvas.drawRoundRect(RectF(bx, by, bx + 42f, by + 13f), 4f, 4f, accent)
+                    }
+                }
+                accent.color = Color.WHITE
+                canvas.drawCircle(168f, 210f, 9f, accent)
+                accent.color = Color.parseColor("#a78bfa")
+                canvas.drawRoundRect(RectF(108f, 240f, 212f, 254f), 7f, 7f, accent)
+                txt.textSize = 32f; canvas.drawText("BREAKOUT", w / 2f, 325f, txt)
+                txt.textSize = 18f; txt.color = Color.parseColor("#38bdf8"); canvas.drawText("NEON BRICKS", w / 2f, 358f, txt)
+            }
+            "2048" -> {
+                bg.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.parseColor("#312e81"), Color.parseColor("#09071a"), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 22f, 22f, bg)
+                stroke.color = Color.parseColor("#fbbf24")
+                canvas.drawRoundRect(RectF(16f, 16f, w - 16f, h - 16f), 16f, 16f, stroke)
+                val tileCols = listOf("#6d28d9", "#9333ea", "#f59e0b", "#ea580c")
+                val vals = listOf("2", "8", "512", "2048")
+                vals.forEachIndexed { idx, v ->
+                    val cx = if (idx % 2 == 0) 76f else 166f
+                    val cy = if (idx < 2) 86f else 176f
+                    accent.color = Color.parseColor(tileCols[idx])
+                    canvas.drawRoundRect(RectF(cx, cy, cx + 78f, cy + 78f), 12f, 12f, accent)
+                    txt.textSize = if (v.length >= 4) 24f else 30f
+                    txt.color = Color.WHITE
+                    canvas.drawText(v, cx + 39f, cy + 49f, txt)
+                }
+                txt.textSize = 36f; canvas.drawText("2048", w / 2f, 322f, txt)
+                txt.textSize = 18f; txt.color = Color.parseColor("#fbbf24"); canvas.drawText("PUZZLE", w / 2f, 356f, txt)
+            }
+            else -> return buildPosterPng(if (id == "menu") "sala-giochi" else "html5")
+        }
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 95, baos)
+        bmp.recycle()
+        return baos.toByteArray()
     }
 
     private fun handleSettingsApi(
@@ -662,6 +768,13 @@ object LocalGameServer {
             append("\"core\":\"").append(jsonEsc(g.core)).append("\",")
             append("\"bios\":").append(!g.biosUrl.isNullOrBlank()).append(',')
             append("\"builtin\":").append(!g.builtin.isNullOrBlank()).append(',')
+            val poster = if (!g.builtin.isNullOrBlank()) {
+                "/poster/game-${encPathSeg(g.builtin)}.png"
+            } else {
+                "/poster/box?fb=${encPathSeg(g.platform.lowercase().replace(Regex("[^a-z0-9]+"), "-"))}&t=${encPathSeg(g.title)}&p=${encPathSeg(g.platform)}" +
+                    (g.posterUrl?.takeIf { it.isNotBlank() }?.let { "&u=" + enc(it) }.orEmpty())
+            }
+            append("\"posterUrl\":\"").append(jsonEsc(poster)).append("\",")
             append("\"launchUrl\":\"").append(jsonEsc(emulatorUrl(g))).append('"')
             append('}')
         }
@@ -679,15 +792,15 @@ object LocalGameServer {
 
     private fun posterTheme(slug: String): PosterTheme = when (slug.lowercase()) {
         "sala-giochi" -> PosterTheme("#1e1b4b", "#09071a", "#facc15", "ARCADE", "PAC-MAN MENU", "PRISYNX")
-        "html5" -> PosterTheme("#3b0764", "#110722", "#c084fc", "HTML5", "INTEGRATI", "PRISYNX")
-        "mame" -> PosterTheme("#7c2d12", "#140905", "#fb923c", "MAME", "ARCADE", "COIN-OP")
-        "neogeo" -> PosterTheme("#78350f", "#140b03", "#fbbf24", "NEO GEO", "SNK", "MVS / AES")
+        "html5", "giochi-html5" -> PosterTheme("#3b0764", "#110722", "#c084fc", "HTML5", "INTEGRATI", "PRISYNX")
+        "mame", "arcade-mame" -> PosterTheme("#7c2d12", "#140905", "#fb923c", "MAME", "ARCADE", "COIN-OP")
+        "neogeo", "neo-geo" -> PosterTheme("#78350f", "#140b03", "#fbbf24", "NEO GEO", "SNK", "MVS / AES")
         "snes" -> PosterTheme("#312e81", "#0c0a21", "#a5b4fc", "SNES", "16-BIT", "SUPER")
         "nes" -> PosterTheme("#7f1d1d", "#160606", "#f87171", "NES", "8-BIT", "CLASSIC")
-        "megadrive" -> PosterTheme("#0c4a6e", "#04111a", "#38bdf8", "MEGA", "DRIVE", "SEGA 16-BIT")
-        "gb" -> PosterTheme("#14532d", "#05140b", "#4ade80", "GAME BOY", "DOT MATRIX", "CLASSIC")
-        "gbc" -> PosterTheme("#115e59", "#041514", "#2dd4bf", "GAME BOY", "COLOR", "HANDHELD")
-        "gba" -> PosterTheme("#3730a3", "#0b0924", "#818cf8", "GBA", "32-BIT", "ADVANCE")
+        "megadrive", "mega-drive" -> PosterTheme("#0c4a6e", "#04111a", "#38bdf8", "MEGA", "DRIVE", "SEGA 16-BIT")
+        "gb", "game-boy" -> PosterTheme("#14532d", "#05140b", "#4ade80", "GAME BOY", "DOT MATRIX", "CLASSIC")
+        "gbc", "game-boy-color" -> PosterTheme("#115e59", "#041514", "#2dd4bf", "GAME BOY", "COLOR", "HANDHELD")
+        "gba", "game-boy-advance" -> PosterTheme("#3730a3", "#0b0924", "#818cf8", "GBA", "32-BIT", "ADVANCE")
         else -> PosterTheme("#1f2937", "#090c12", "#a78bfa", "RETRO", "GAME", "PRISYNX")
     }
 

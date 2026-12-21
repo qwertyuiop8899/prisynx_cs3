@@ -258,6 +258,7 @@ class GamesProvider : MainAPI() {
             val (platform, core) = classify(folder, stem, ext)
             val romUrl = "$rawBase/${encodeRelPath(relPath)}"
             val biosUrl = if (platform == "Neo Geo" || core == "arcade") neogeoBiosUrl else null
+            val posterUrl = BoxartCatalog.findVerifiedUrl(relPath, stem)
             val id = sha1(relPath).take(12)
             items.add(
                 GameItem(
@@ -267,6 +268,7 @@ class GamesProvider : MainAPI() {
                     core = core,
                     romUrl = romUrl,
                     biosUrl = biosUrl,
+                    posterUrl = posterUrl,
                     description = "File: $relPath"
                 )
             )
@@ -359,8 +361,13 @@ class GamesProvider : MainAPI() {
         else -> platform.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "retro" }
     }
 
-    private fun posterFor(game: GameItem): String =
-        game.posterUrl ?: "${LocalGameServer.ensureStarted()}/poster/${platformSlug(game.platform)}.png"
+    private fun posterFor(game: GameItem): String {
+        val base = LocalGameServer.ensureStarted()
+        if (!game.builtin.isNullOrBlank()) return "$base/poster/game-${game.builtin}.png"
+        val fb = platformSlug(game.platform)
+        val uParam = game.posterUrl?.takeIf { it.isNotBlank() }?.let { "&u=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        return "$base/poster/box?fb=${encPathSeg(fb)}&t=${encPathSeg(game.title)}&p=${encPathSeg(game.platform)}$uParam"
+    }
 
     private fun cardOf(game: GameItem): SearchResponse {
         val base = LocalGameServer.ensureStarted()

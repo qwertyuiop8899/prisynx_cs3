@@ -107,10 +107,15 @@ object ArcadeMenuHtml {
     cursor: pointer; text-align: left;
     background: var(--card); color: var(--text);
     border: 1px solid rgba(167,139,250,0.22);
-    border-radius: 14px; padding: 13px;
-    display: flex; flex-direction: column; gap: 7px;
+    border-radius: 14px; padding: 10px;
+    display: flex; align-items: center; gap: 11px;
     transition: transform .12s, border-color .12s, box-shadow .12s;
   }
+  .thumb {
+    width: 54px; height: 74px; border-radius: 8px; object-fit: cover; flex: 0 0 auto;
+    background: rgba(12,10,30,0.9); border: 1px solid rgba(167,139,250,0.28);
+  }
+  .card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .card:hover, .card:focus {
     outline: none;
     transform: translateY(-2px) scale(1.03);
@@ -533,12 +538,16 @@ function renderGrid(){
       c.className = "card";
       var biosTag = g.bios ? " · BIOS" : "";
       c.innerHTML =
-        "<div class='badge-row'>" +
-          "<span class='badge' style='background:" + col[0] + ";color:" + col[1] + "'>" + g.core + "</span>" +
-          "<span class='play-pill'>▶ GIOCA</span>" +
-        "</div>" +
-        "<div class='title'></div>" +
-        "<div class='meta'>" + (g.builtin ? "HTML5 Integrato" : g.platform + biosTag) + "</div>";
+        "<img class='thumb' loading='lazy' alt=''/>" +
+        "<div class='card-body'>" +
+          "<div class='badge-row'>" +
+            "<span class='badge' style='background:" + col[0] + ";color:" + col[1] + "'>" + g.core + "</span>" +
+            "<span class='play-pill'>▶ GIOCA</span>" +
+          "</div>" +
+          "<div class='title'></div>" +
+          "<div class='meta'>" + (g.builtin ? "HTML5 Integrato" : g.platform + biosTag) + "</div>" +
+        "</div>";
+      c.querySelector(".thumb").src = g.posterUrl || "";
       c.querySelector(".title").textContent = g.title;
       c.onclick = function(){ location.href = g.launchUrl; };
       grid.appendChild(c);
