@@ -29,7 +29,7 @@ private val MS_PLAYER = Regex(
 )
 
 /** Newest first. Add a new prefix at the head only if real links stop carrying it. */
-private val KNOWN_MS_PREFIXES = listOf("emi7m2j4", "emiyiuc5", "emiatgfr", "emisghyy")
+private val KNOWN_MS_PREFIXES = listOf("emieb14r", "emi7m2j4", "emiyiuc5", "emiatgfr", "emisghyy")
 private val MS_PREFIX_OK = Regex("^[A-Za-z0-9]{4,16}$")
 private val MS_PLAYER_PARTS = Regex(
     "^https?://(?:www\\.)?maxstream\\.video/([A-Za-z0-9]+)/([A-Za-z0-9]+)/?$",
@@ -104,7 +104,8 @@ private suspend fun guessMaxstreamPlayer(vid: String, ua: String): String? {
         val url = "https://maxstream.video/$prefix/$vid"
         val ok = runCatching {
             val r = net.get(url, headers = mapOf("User-Agent" to ua, "Referer" to "https://maxstream.video/"), timeout = 15)
-            r.isSuccessful && (r.text.contains("eval(function(p,a,c,k") || r.text.contains(".m3u8"))
+            r.isSuccessful && !isMaxstreamDemo(r.text) &&
+                (r.text.contains("eval(function(p,a,c,k") || r.text.contains(".m3u8"))
         }.getOrDefault(false)
         if (ok) {
             lastSeenMaxstreamPrefix = prefix
@@ -448,6 +449,10 @@ private suspend fun maxstreamPlayerUrl(uprotsUrl: String, ua: String): String? {
 }
 
 private val DEAD_FILE = Regex("not longer available|has been deleted", RegexOption.IGNORE_CASE)
+private val DEMO_FILE = Regex("eh4zhfx737al|cookie\\(\\s*['\"]file_id['\"]\\s*,\\s*['\"]7['\"]", RegexOption.IGNORE_CASE)
+
+private fun isMaxstreamDemo(html: String?): Boolean =
+    !html.isNullOrEmpty() && DEMO_FILE.containsMatchIn(html)
 
 private suspend fun maxstreamPage(playerUrl: String, ua: String): String? = try {
     net.get(
@@ -466,6 +471,7 @@ private suspend fun maxstreamM3u8(playerUrl: String, ua: String): String? =
     maxstreamPage(playerUrl, ua)?.let(::m3u8FromPlayer)
 
 private fun m3u8FromPlayer(html: String): String? {
+    if (isMaxstreamDemo(html)) return null
     var text = html
     val packed = Regex(
         "eval\\(function\\(p,a,c,k,e,d\\)[\\s\\S]*?\\}\\([\\s\\S]*?\\.split\\(['\"]\\|['\"]\\)[\\s\\S]*?\\)\\s*\\)",
