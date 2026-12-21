@@ -50,6 +50,7 @@ class GamesProvider : MainAPI() {
     private var remoteGames: List<GameItem> = emptyList()
 
     init {
+        latestInstance = this
         LocalGameServer.gamesProvider = {
             builtinGames.filter { it.builtin != "menu" } + remoteGames
         }
@@ -140,15 +141,36 @@ class GamesProvider : MainAPI() {
             "gbc" to ("Game Boy Color" to "gb"),
             "gba" to ("Game Boy Advance" to "gba"),
             "gb" to ("Game Boy" to "gb"),
-            "aracade" to ("Arcade MAME" to "mame2003"),
-            "arcade" to ("Arcade MAME" to "mame2003"),
-            "mame" to ("Arcade MAME" to "mame2003")
+            "aracade" to ("Arcade MAME" to "mame2003_plus"),
+            "arcade" to ("Arcade MAME" to "mame2003_plus"),
+            "mame" to ("Arcade MAME" to "mame2003_plus")
         )
         private val FBNEO_PREFIXES = listOf(
             "mslug", "kof", "samsho", "fatfur", "msh", "hsf2", "sfz", "sfa",
             "mvsc", "xmvsf", "dstlk", "vsav", "dino", "punish", "captcomm", "ffight", "megaman"
         )
         private val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
+
+        @Volatile
+        private var latestInstance: GamesProvider? = null
+
+        fun menuGameItem() = GameItem(
+            id = "builtin_menu",
+            title = "🕹️ Sala Giochi (Menu Arcade)",
+            platform = "Sala Giochi",
+            core = "arcade",
+            romUrl = "",
+            builtin = "menu"
+        )
+
+        fun ensureCatalogWarmAsync() {
+            val inst = latestInstance ?: GamesProvider().also { latestInstance = it }
+            Thread {
+                runCatching {
+                    runBlocking { inst.fetchCatalog(force = false) }
+                }
+            }.start()
+        }
 
         fun extractGameId(rawUrl: String): String =
             rawUrl.substringBefore('?')
@@ -300,7 +322,7 @@ class GamesProvider : MainAPI() {
                 break
             }
         }
-        if (result.second == "mame2003" && FBNEO_PREFIXES.any { stemLower.startsWith(it) }) {
+        if (result.second == "mame2003_plus" && FBNEO_PREFIXES.any { stemLower.startsWith(it) }) {
             result = result.first to "arcade"
         }
         return result

@@ -1,5 +1,6 @@
 package prisynx.games
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.widget.EditText
@@ -9,6 +10,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 
@@ -18,10 +20,18 @@ class GamesPlugin : Plugin() {
         GamesSettings.init(context)
         LocalGameServer.ensureStarted()
         registerMainAPI(GamesProvider())
-        openSettings = { ctx -> showSettings(ctx) }
+        openSettings = { ctx ->
+            val activity = (ctx as? Activity) ?: CommonActivity.activity
+            if (activity != null && !activity.isFinishing) {
+                GamesProvider.ensureCatalogWarmAsync()
+                GameWebViewDialog.show(activity, GamesProvider.menuGameItem())
+            } else {
+                showSettingsDialog(ctx)
+            }
+        }
     }
 
-    private fun showSettings(ctx: Context) {
+    private fun showSettingsDialog(ctx: Context) {
         val pad = (16 * ctx.resources.displayMetrics.density).toInt()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -73,22 +83,12 @@ class GamesPlugin : Plugin() {
             if (code == currentStyle) radioGroup.check(rb.id)
         }
 
-        val info = TextView(ctx).apply {
-            val mb = GamesSettings.cacheSizeBytes() / (1024.0 * 1024.0)
-            text = "\nCache ROM/BIOS: %.1f MB\nCartella salvataggi: %s\n(Puoi cambiare opzioni anche dal Menu Arcade Pac-Man)".format(
-                mb,
-                GamesSettings.savesDir().absolutePath
-            )
-            textSize = 12f
-        }
-
         root.addView(serverLabel)
         root.addView(serverInput)
         root.addView(biosLabel)
         root.addView(biosInput)
         root.addView(touchLabel)
         root.addView(radioGroup)
-        root.addView(info)
 
         AlertDialog.Builder(ctx)
             .setTitle("PriSynx Games — Impostazioni")

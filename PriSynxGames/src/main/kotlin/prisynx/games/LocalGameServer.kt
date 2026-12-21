@@ -46,6 +46,9 @@ object LocalGameServer {
     var onReloadCatalog: (() -> Unit)? = null
 
     @Volatile
+    private var activeBiosUrl: String = ""
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
 
     @Volatile
@@ -227,12 +230,14 @@ object LocalGameServer {
                             sendFile(out, file, "application/octet-stream", headOnly = isHead)
                         }
                     }
-                    path == "/bios" || path.startsWith("/bios/") -> {
-                        val biosUrl = query["u"].orEmpty()
+                    path == "/neogeo.zip" || path == "/bios" || path.startsWith("/bios/") -> {
+                        val biosUrl = query["u"]?.takeIf { it.isNotBlank() }
+                            ?: activeBiosUrl.takeIf { it.isNotBlank() }
+                            ?: GamesSettings.biosUrl
                         val file = fetchCached(
                             biosUrl,
                             GamesSettings.biosCacheDir(),
-                            fixedName = biosUrl.substringBefore('?').substringAfterLast('/')
+                            fixedName = biosUrl.substringBefore('?').substringAfterLast('/').ifBlank { "neogeo.zip" }
                         )
                         if (file == null || !file.exists()) {
                             sendBytes(out, 502, "text/plain; charset=utf-8", "BIOS download failed".toByteArray(), headOnly = isHead)
@@ -455,18 +460,19 @@ object LocalGameServer {
         if (touchStyle == GamesSettings.TOUCH_OFF) return html
         val themeCss = when (touchStyle) {
             GamesSettings.TOUCH_COMPACT -> """
-              .psg-pad{position:fixed;bottom:10px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.55}
+              .psg-pad{position:fixed;bottom:34px;left:18px;right:18px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.56}
               .psg-pad button{pointer-events:auto;width:38px;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(15,15,30,.75);color:#fff;font-weight:700;font-size:15px}
+              .psg-pad button.psg-ok{width:54px}
             """
             GamesSettings.TOUCH_NEON -> """
-              .psg-pad{position:fixed;bottom:14px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.88}
-              .psg-pad button{pointer-events:auto;width:48px;height:48px;border-radius:999px;border:2px solid #a78bfa;background:rgba(18,12,44,.8);color:#facc15;font-weight:800;font-size:17px;box-shadow:0 0 12px rgba(167,139,250,.45)}
-              .psg-pad button.psg-ok{width:64px;border-color:#f43f5e;color:#fff;background:rgba(190,18,60,.65)}
+              .psg-pad{position:fixed;bottom:36px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.88}
+              .psg-pad button{pointer-events:auto;width:46px;height:46px;border-radius:999px;border:2px solid #a78bfa;background:rgba(18,12,44,.82);color:#facc15;font-weight:800;font-size:16px;box-shadow:0 0 12px rgba(167,139,250,.45)}
+              .psg-pad button.psg-ok{width:62px;border-color:#22c55e;color:#fff;background:rgba(21,128,61,.75);box-shadow:0 0 12px rgba(34,197,94,.45)}
             """
             else -> """
-              .psg-pad{position:fixed;bottom:14px;left:16px;right:16px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.78}
+              .psg-pad{position:fixed;bottom:36px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.8}
               .psg-pad button{pointer-events:auto;width:46px;height:46px;border-radius:12px;border:1px solid rgba(255,255,255,.45);background:rgba(20,20,38,.78);color:#fff;font-weight:700;font-size:17px}
-              .psg-pad button.psg-ok{width:64px}
+              .psg-pad button.psg-ok{width:62px}
             """
         }
         val overlay = """
@@ -497,65 +503,76 @@ object LocalGameServer {
         return html.replace("</body>", "$overlay</body>")
     }
 
-    private fun neonGamepadJson(core: String): String {
+    private fun customGamepadJson(core: String, touchStyle: String): String {
+        val leftType = if (touchStyle == GamesSettings.TOUCH_NEON) "zone" else "dpad"
+        val isArcade = core.lowercase() in setOf("arcade", "fbneo", "mame2003", "mame2003_plus")
+        val selectLabel = if (isArcade) "Coin" else "Select"
         val rightButtons = when (core.lowercase()) {
             "nes" -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":82,"top":72,"bold":true,"input_value":0},
-              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8},
-              {"type":"button","text":"Select","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
-              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":68,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8}
             """
             "gb", "gba" -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":82,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":68,"bold":true,"input_value":0},
               {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8},
-              {"type":"button","text":"L","id":"l","location":"left","left":4,"top":-90,"bold":true,"block":true,"input_value":10},
-              {"type":"button","text":"R","id":"r","location":"right","right":4,"top":-90,"bold":true,"block":true,"input_value":11},
-              {"type":"button","text":"Select","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
-              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+              {"type":"button","text":"L","id":"l","location":"left","left":8,"top":-82,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":8,"top":-82,"bold":true,"block":true,"input_value":11}
             """
             "segamd" -> """
-              {"type":"button","text":"A","id":"a","location":"right","right":142,"top":72,"bold":true,"input_value":1},
-              {"type":"button","text":"B","id":"b","location":"right","right":74,"top":72,"bold":true,"input_value":0},
-              {"type":"button","text":"C","id":"c","location":"right","right":6,"top":72,"bold":true,"input_value":8},
-              {"type":"button","text":"X","id":"x","location":"right","right":142,"top":4,"bold":true,"input_value":10},
-              {"type":"button","text":"Y","id":"y","location":"right","right":74,"top":4,"bold":true,"input_value":9},
-              {"type":"button","text":"Z","id":"z","location":"right","right":6,"top":4,"bold":true,"input_value":11},
-              {"type":"button","text":"Mode","id":"mode","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
-              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+              {"type":"button","text":"A","id":"a","location":"right","right":132,"top":68,"bold":true,"input_value":1},
+              {"type":"button","text":"B","id":"b","location":"right","right":70,"top":68,"bold":true,"input_value":0},
+              {"type":"button","text":"C","id":"c","location":"right","right":8,"top":68,"bold":true,"input_value":8},
+              {"type":"button","text":"X","id":"x","location":"right","right":132,"top":6,"bold":true,"input_value":10},
+              {"type":"button","text":"Y","id":"y","location":"right","right":70,"top":6,"bold":true,"input_value":9},
+              {"type":"button","text":"Z","id":"z","location":"right","right":8,"top":6,"bold":true,"input_value":11}
             """
             else -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":74,"bold":true,"input_value":0},
-              {"type":"button","text":"A","id":"a","location":"right","right":8,"top":54,"bold":true,"input_value":8},
-              {"type":"button","text":"Y","id":"y","location":"right","right":144,"top":40,"bold":true,"input_value":1},
-              {"type":"button","text":"X","id":"x","location":"right","right":74,"top":8,"bold":true,"input_value":9},
-              {"type":"button","text":"L","id":"l","location":"left","left":4,"top":-90,"bold":true,"block":true,"input_value":10},
-              {"type":"button","text":"R","id":"r","location":"right","right":4,"top":-90,"bold":true,"block":true,"input_value":11},
-              {"type":"button","text":"Coin","id":"select","location":"center","left":-5,"fontSize":14,"block":true,"input_value":2},
-              {"type":"button","text":"Start","id":"start","location":"center","left":60,"fontSize":14,"block":true,"input_value":3}
+              {"type":"button","text":"B","id":"b","location":"right","right":58,"top":78,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":6,"top":46,"bold":true,"input_value":8},
+              {"type":"button","text":"Y","id":"y","location":"right","right":106,"top":46,"bold":true,"input_value":1},
+              {"type":"button","text":"X","id":"x","location":"right","right":58,"top":14,"bold":true,"input_value":9},
+              {"type":"button","text":"L","id":"l","location":"left","left":8,"top":-82,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":8,"top":-82,"bold":true,"block":true,"input_value":11}
             """
         }
-        return """[{"type":"zone","id":"dpad","location":"left","left":"50%","top":"50%","joystickInput":false,"inputValues":[4,5,6,7]},$rightButtons]"""
+        val centerButtons = """
+          {"type":"button","text":"$selectLabel","id":"select","location":"center","left":-4,"top":-8,"fontSize":13,"block":true,"input_value":2},
+          {"type":"button","text":"Start","id":"start","location":"center","left":64,"top":-8,"fontSize":13,"block":true,"input_value":3},
+          {"type":"button","text":"Fast","id":"speed_fast","location":"center","left":-14,"top":28,"fontSize":12,"block":true,"input_value":27},
+          {"type":"button","text":"Slow","id":"speed_slow","location":"center","left":74,"top":28,"fontSize":12,"block":true,"input_value":29}
+        """
+        return """[{"type":"$leftType","id":"dpad","location":"left","left":"50%","top":"50%","joystickInput":false,"inputValues":[4,5,6,7]},$rightButtons,$centerButtons]"""
             .replace("\n", "")
             .trim()
     }
 
-    private fun touchStyleCss(touchStyle: String): String = when (touchStyle) {
-        GamesSettings.TOUCH_OFF -> ".ejs_virtualGamepad_parent{display:none!important}"
-        GamesSettings.TOUCH_COMPACT -> """
-          .ejs_virtualGamepad_parent{bottom:18px!important;opacity:.56}
-          .ejs_virtualGamepad_button{width:42px!important;height:42px!important;font-size:15px!important;border:1px solid rgba(255,255,255,.35)!important;background:rgba(12,10,28,.68)!important;backdrop-filter:blur(4px)}
-          .ejs_virtualGamepad_bottom{opacity:.68;transform:scale(.88)}
+    private fun touchStyleCss(touchStyle: String): String {
+        val safeZoneCss = """
+          .ejs_virtualGamepad_parent{bottom:90px!important;padding:0 10px!important;box-sizing:border-box!important}
+          .ejs_virtualGamepad_left{left:14px!important}
+          .ejs_virtualGamepad_right{right:14px!important}
+          .ejs_virtualGamepad_bottom{bottom:36px!important}
         """.trimIndent()
-        GamesSettings.TOUCH_NEON -> """
-          .ejs_virtualGamepad_parent{opacity:.88}
-          .ejs_virtualGamepad_button{border:2px solid #a78bfa!important;background:rgba(20,12,48,.78)!important;color:#fef08a!important;box-shadow:0 0 12px rgba(167,139,250,.45)}
-          #a.ejs_virtualGamepad_button{border-color:#22c55e!important;box-shadow:0 0 12px rgba(34,197,94,.45)}
-          #b.ejs_virtualGamepad_button{border-color:#ef4444!important;box-shadow:0 0 12px rgba(239,68,68,.45)}
-          #x.ejs_virtualGamepad_button,#c.ejs_virtualGamepad_button{border-color:#38bdf8!important;box-shadow:0 0 12px rgba(56,189,248,.45)}
-          #y.ejs_virtualGamepad_button,#z.ejs_virtualGamepad_button{border-color:#facc15!important;box-shadow:0 0 12px rgba(250,204,21,.45)}
-          .ejs_dpad_main,.ejs_virtualGamepad_zone{filter:drop-shadow(0 0 10px rgba(167,139,250,.55))}
-        """.trimIndent()
-        else -> ""
+        return when (touchStyle) {
+            GamesSettings.TOUCH_OFF -> ".ejs_virtualGamepad_parent{display:none!important}"
+            GamesSettings.TOUCH_COMPACT -> """
+              $safeZoneCss
+              .ejs_virtualGamepad_parent{bottom:78px!important;opacity:.56}
+              .ejs_virtualGamepad_button{width:40px!important;height:40px!important;font-size:14px!important;border:1px solid rgba(255,255,255,.35)!important;background:rgba(12,10,28,.72)!important}
+              .ejs_virtualGamepad_bottom{bottom:32px!important;opacity:.7;transform:scale(.88)}
+            """.trimIndent()
+            GamesSettings.TOUCH_NEON -> """
+              $safeZoneCss
+              .ejs_virtualGamepad_parent{opacity:.9}
+              .ejs_virtualGamepad_button{border:2px solid #a78bfa!important;background:rgba(20,12,48,.8)!important;color:#fef08a!important;box-shadow:0 0 12px rgba(167,139,250,.45)}
+              #a.ejs_virtualGamepad_button{border-color:#22c55e!important;box-shadow:0 0 12px rgba(34,197,94,.45)}
+              #b.ejs_virtualGamepad_button{border-color:#ef4444!important;box-shadow:0 0 12px rgba(239,68,68,.45)}
+              #x.ejs_virtualGamepad_button,#c.ejs_virtualGamepad_button{border-color:#38bdf8!important;box-shadow:0 0 12px rgba(56,189,248,.45)}
+              #y.ejs_virtualGamepad_button,#z.ejs_virtualGamepad_button{border-color:#facc15!important;box-shadow:0 0 12px rgba(250,204,21,.45)}
+              .ejs_dpad_main,.ejs_virtualGamepad_zone{filter:drop-shadow(0 0 10px rgba(167,139,250,.55))}
+            """.trimIndent()
+            else -> safeZoneCss
+        }
     }
 
     private fun buildEmulatorHtml(
@@ -568,15 +585,10 @@ object LocalGameServer {
     ): String {
         val romName = safeFileName(romUrl, "${id.ifBlank { "game" }}.zip")
         val localRom = "/rom/${encPathSeg(romName)}?u=" + enc(romUrl)
-        val localBios = if (biosUrl.isNotBlank()) {
-            val biosName = safeFileName(biosUrl, "neogeo.zip")
-            "/bios/${encPathSeg(biosName)}?u=" + enc(biosUrl)
-        } else ""
+        if (biosUrl.isNotBlank()) activeBiosUrl = biosUrl
+        val localBios = if (biosUrl.isNotBlank()) "/neogeo.zip" else ""
         val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val vgSettingJs = when (touchStyle) {
-            GamesSettings.TOUCH_NEON -> neonGamepadJson(core)
-            else -> "undefined"
-        }
+        val vgSettingJs = if (touchStyle == GamesSettings.TOUCH_OFF) "undefined" else customGamepadJson(core, touchStyle)
         val defaultOptsJs = if (touchStyle == GamesSettings.TOUCH_OFF) {
             """{"virtual-gamepad":"disabled"}"""
         } else {
@@ -603,6 +615,7 @@ object LocalGameServer {
                 window.EJS_gameName = "${jsEsc(name)}";
                 window.EJS_gameUrl = "${jsEsc(localRom)}";
                 window.EJS_biosUrl = "${jsEsc(localBios)}";
+                window.EJS_dontExtractBIOS = true;
                 window.EJS_pathtodata = "https://cdn.emulatorjs.org/stable/data/";
                 window.EJS_language = "it";
                 window.EJS_startOnLoaded = true;

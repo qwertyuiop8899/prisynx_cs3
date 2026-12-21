@@ -167,6 +167,47 @@ object ArcadeMenuHtml {
   }
   .btn.primary { background: var(--accent); color: #120d26; border-color: var(--accent); }
   .btn.warn { background: rgba(239,68,68,0.2); border-color: #f87171; color: #fecaca; }
+  .pv-box {
+    position: relative; height: 150px; border-radius: 12px; overflow: hidden;
+    background: linear-gradient(180deg, #0b091c 0%, #05040d 100%);
+    border: 1px solid rgba(167,139,250,0.32); padding: 10px 14px 18px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .pv-screen {
+    margin: 0 auto; width: 66%; height: 54px; border-radius: 6px;
+    background: radial-gradient(circle, rgba(59,130,246,0.22), rgba(8,7,22,0.9));
+    border: 1px solid rgba(59,130,246,0.45); display: flex; align-items: center; justify-content: center;
+    font-size: 11px; color: #cbd5e1; font-weight: 700;
+  }
+  .pv-controls {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
+  }
+  .pv-dpad {
+    width: 44px; height: 44px; position: relative; display: grid; grid-template-columns: repeat(3,1fr); gap: 2px;
+  }
+  .pv-dpad span { background: rgba(255,255,255,0.22); border-radius: 3px; }
+  .pv-dpad span.empty { background: transparent; }
+  .pv-stick {
+    width: 44px; height: 44px; border-radius: 999px; border: 2px solid #a78bfa;
+    background: radial-gradient(circle, #facc15 35%, rgba(167,139,250,0.2) 38%);
+    box-shadow: 0 0 10px rgba(167,139,250,0.55);
+  }
+  .pv-mid { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+  .pv-row { display: flex; gap: 5px; }
+  .pv-pill {
+    font-size: 9px; padding: 2px 6px; border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.1); color: #fff; font-weight: 700;
+  }
+  .pv-abxy { display: grid; grid-template-columns: repeat(3,16px); grid-template-rows: repeat(3,16px); gap: 2px; }
+  .pv-btn {
+    width: 16px; height: 16px; border-radius: 999px; font-size: 8px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid rgba(255,255,255,0.45); background: rgba(255,255,255,0.12); color: #fff;
+  }
+  .pv-safe {
+    position: absolute; left: 8px; right: 8px; bottom: 3px; border-top: 1px dashed rgba(250,204,21,0.45);
+    font-size: 9px; color: #facc15; text-align: center; padding-top: 1px;
+  }
 </style>
 </head>
 <body>
@@ -202,9 +243,13 @@ object ArcadeMenuHtml {
       <div class="touch-grid" id="touchChoices">
         <button class="pill-choice" data-style="off"><strong>OFF · TV / Gamepad</strong><br/>Nessun tasto su schermo</button>
         <button class="pill-choice" data-style="classic"><strong>Stile 1 · Classico</strong><br/>D-Pad + tasti console</button>
-        <button class="pill-choice" data-style="compact"><strong>Stile 2 · Compatto</strong><br/>Bordi bassi, trasparente</button>
-        <button class="pill-choice" data-style="neon"><strong>Stile 3 · Cabinato Neon</strong><br/>Leva Touch + Tasti Neon</button>
+        <button class="pill-choice" data-style="compact"><strong>Stile 2 · Compatto</strong><br/>Piccoli, trasparenti, dentro</button>
+        <button class="pill-choice" data-style="neon"><strong>Stile 3 · Cabinato Neon</strong><br/>Leva Touch + Tasti Colorati</button>
       </div>
+    </div>
+    <div class="field">
+      <label>Anteprima Posizione &amp; Stile Comandi</label>
+      <div class="pv-box" id="touchPreview"></div>
     </div>
     <div class="meta" id="cacheInfo"></div>
     <div class="modal-actions">
@@ -344,11 +389,49 @@ var activeTab = "Tutte";
 var query = "";
 var selectedTouchStyle = "classic";
 
+function renderTouchPreview(style){
+  var box = document.getElementById("touchPreview");
+  if (!box) return;
+  if (style === "off") {
+    box.innerHTML = "<div class='pv-screen'>Schermo Pieno · Telecomando TV / Gamepad</div><div class='pv-safe'>Comandi touch nascosti</div>";
+    return;
+  }
+  var isNeon = style === "neon";
+  var isCompact = style === "compact";
+  var leftHtml = isNeon
+    ? "<div class='pv-stick'></div>"
+    : "<div class='pv-dpad' style='transform:scale(" + (isCompact ? "0.84" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.95") + "'>" +
+      "<span class='empty'></span><span></span><span class='empty'></span>" +
+      "<span></span><span></span><span></span>" +
+      "<span class='empty'></span><span></span><span class='empty'></span></div>";
+  var bStyle = isNeon ? "border-color:#ef4444;color:#fecaca;background:rgba(239,68,68,.2)" : "";
+  var aStyle = isNeon ? "border-color:#22c55e;color:#bbf7d0;background:rgba(34,197,94,.2)" : "";
+  var xStyle = isNeon ? "border-color:#38bdf8;color:#bae6fd;background:rgba(56,189,248,.2)" : "";
+  var yStyle = isNeon ? "border-color:#facc15;color:#fef08a;background:rgba(250,204,21,.2)" : "";
+  var pillStyle = isNeon ? "border-color:#a78bfa;color:#fef08a" : (isCompact ? "opacity:.65;font-size:8px" : "");
+  box.innerHTML =
+    "<div class='pv-screen'>Gioco (" + (isNeon ? "Cabinato Neon" : isCompact ? "Compatto" : "Classico") + ")</div>" +
+    "<div class='pv-controls'>" +
+      leftHtml +
+      "<div class='pv-mid'>" +
+        "<div class='pv-row'><span class='pv-pill' style='" + pillStyle + "'>Coin</span><span class='pv-pill' style='" + pillStyle + "'>Start</span></div>" +
+        "<div class='pv-row'><span class='pv-pill' style='" + pillStyle + "'>Fast</span><span class='pv-pill' style='" + pillStyle + "'>Slow</span></div>" +
+      "</div>" +
+      "<div class='pv-abxy' style='transform:scale(" + (isCompact ? "0.86" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.98") + "'>" +
+        "<span></span><div class='pv-btn' style='" + xStyle + "'>X</div><span></span>" +
+        "<div class='pv-btn' style='" + yStyle + "'>Y</div><span></span><div class='pv-btn' style='" + aStyle + "'>A</div>" +
+        "<span></span><div class='pv-btn' style='" + bStyle + "'>B</div><span></span>" +
+      "</div>" +
+    "</div>" +
+    "<div class='pv-safe'>Area sicura sopra la barra Android (Fast / Slow ben visibili)</div>";
+}
+
 function selectTouchChoice(style){
   selectedTouchStyle = style || "classic";
   document.querySelectorAll("#touchChoices .pill-choice").forEach(function(b){
     b.classList.toggle("selected", b.getAttribute("data-style") === selectedTouchStyle);
   });
+  renderTouchPreview(selectedTouchStyle);
 }
 
 function loadSettingsUi(){
