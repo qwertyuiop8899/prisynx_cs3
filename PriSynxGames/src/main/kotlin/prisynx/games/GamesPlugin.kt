@@ -64,7 +64,7 @@ class GamesPlugin : Plugin() {
         }
         val touchStyles = listOf(
             GamesSettings.TOUCH_OFF to "OFF — Solo Telecomando TV / Gamepad",
-            GamesSettings.TOUCH_CLASSIC to "Stile 1: Arcade Classico (D-Pad + Tasti)",
+            GamesSettings.TOUCH_CLASSIC to "Stile 1: Ayu Retro (Crimson/Amber/Cyan · 85%)",
             GamesSettings.TOUCH_COMPACT to "Stile 2: Minimal Compatto (Bordi Bassi, Trasparente)",
             GamesSettings.TOUCH_NEON to "Stile 3: Cabinato Neon (Leva Touch + Tasti Colorati)"
         )

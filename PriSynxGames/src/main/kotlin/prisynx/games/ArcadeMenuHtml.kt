@@ -188,10 +188,11 @@ object ArcadeMenuHtml {
     display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
   }
   .pv-dpad {
-    width: 44px; height: 44px; position: relative; display: grid; grid-template-columns: repeat(3,1fr); gap: 2px;
+    width: 44px; height: 44px; position: relative; display: grid;
+    grid-template-columns: repeat(3,1fr); grid-template-rows: repeat(3,1fr); gap: 2px;
   }
-  .pv-dpad span { background: rgba(255,255,255,0.22); border-radius: 3px; }
-  .pv-dpad span.empty { background: transparent; }
+  .pv-dpad span { display: block; background: rgba(255,255,255,0.28); border-radius: 3px; }
+  .pv-dpad span.empty { background: transparent; border: 0; padding: 0; border-radius: 0; }
   .pv-stick {
     width: 44px; height: 44px; border-radius: 999px; border: 2px solid #a78bfa;
     background: radial-gradient(circle, #facc15 35%, rgba(167,139,250,0.2) 38%);
@@ -247,7 +248,7 @@ object ArcadeMenuHtml {
       <label>Stile Comandi Touch</label>
       <div class="touch-grid" id="touchChoices">
         <button class="pill-choice" data-style="off"><strong>OFF · TV / Gamepad</strong><br/>Nessun tasto su schermo</button>
-        <button class="pill-choice" data-style="classic"><strong>Stile 1 · Classico</strong><br/>D-Pad + tasti console</button>
+        <button class="pill-choice" data-style="classic"><strong>Stile 1 · Ayu Retro</strong><br/>Crimson + Amber/Cyan (85%)</button>
         <button class="pill-choice" data-style="compact"><strong>Stile 2 · Compatto</strong><br/>Piccoli, trasparenti, dentro</button>
         <button class="pill-choice" data-style="neon"><strong>Stile 3 · Cabinato Neon</strong><br/>Leva Touch + Tasti Colorati</button>
       </div>
@@ -403,30 +404,44 @@ function renderTouchPreview(style){
   }
   var isNeon = style === "neon";
   var isCompact = style === "compact";
+  var isAyu = !isNeon && !isCompact;
+  var ayuArm = isAyu ? "background:rgba(75,85,99,.92);border:1px solid rgba(255,255,255,.24)" : "";
   var leftHtml = isNeon
     ? "<div class='pv-stick'></div>"
-    : "<div class='pv-dpad' style='transform:scale(" + (isCompact ? "0.84" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.95") + "'>" +
-      "<span class='empty'></span><span></span><span class='empty'></span>" +
-      "<span></span><span></span><span></span>" +
-      "<span class='empty'></span><span></span><span class='empty'></span></div>";
-  var bStyle = isNeon ? "border-color:#ef4444;color:#fecaca;background:rgba(239,68,68,.2)" : "";
-  var aStyle = isNeon ? "border-color:#22c55e;color:#bbf7d0;background:rgba(34,197,94,.2)" : "";
-  var xStyle = isNeon ? "border-color:#38bdf8;color:#bae6fd;background:rgba(56,189,248,.2)" : "";
-  var yStyle = isNeon ? "border-color:#facc15;color:#fef08a;background:rgba(250,204,21,.2)" : "";
-  var pillStyle = isNeon ? "border-color:#a78bfa;color:#fef08a" : (isCompact ? "opacity:.65;font-size:8px" : "");
+    : "<div style='" + (isAyu ? "padding:4px;border-radius:50%;background:rgba(17,24,39,.72);border:1.5px solid rgba(255,255,255,.18);" : "") + "'>" +
+      "<div class='pv-dpad' style='transform:scale(" + (isCompact ? "0.84" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.95") + "'>" +
+      "<span class='empty'></span><span style='" + ayuArm + "'></span><span class='empty'></span>" +
+      "<span style='" + ayuArm + "'></span><span style='" + ayuArm + "'></span><span style='" + ayuArm + "'></span>" +
+      "<span class='empty'></span><span style='" + ayuArm + "'></span><span class='empty'></span></div></div>";
+  var aStyle = isNeon ? "border-color:#22c55e;color:#bbf7d0;background:rgba(34,197,94,.2)"
+    : (isAyu ? "width:20px;height:20px;font-size:10px;border-color:rgba(252,165,165,.55);background:radial-gradient(circle at 35% 30%,#d32f2f,#8b0000)" : "");
+  var bStyle = isNeon ? "border-color:#ef4444;color:#fecaca;background:rgba(239,68,68,.2)" : aStyle;
+  var yStyle = isNeon ? "border-color:#facc15;color:#fef08a;background:rgba(250,204,21,.2)"
+    : (isAyu ? "border-color:rgba(245,158,11,.7);color:#f59e0b;background:#1f2937" : "");
+  var xStyle = isNeon ? "border-color:#38bdf8;color:#bae6fd;background:rgba(56,189,248,.2)"
+    : (isAyu ? "border-color:rgba(56,189,248,.7);color:#38bdf8;background:#1f2937" : "");
+  var pillStyle = isNeon ? "border-color:#a78bfa;color:#fef08a"
+    : (isCompact ? "opacity:.65;font-size:8px" : "border-color:rgba(255,255,255,.22);background:rgba(31,41,55,.8);color:#d1d5db");
+  var title = isNeon ? "Cabinato Neon" : (isCompact ? "Compatto" : "Ayu Retro · 85%");
+  var abHtml = isAyu
+    ? "<div style='display:grid;grid-template-columns:repeat(2,22px);gap:4px;align-items:center'>" +
+        "<div class='pv-btn' style='" + yStyle + "'>Y</div><div class='pv-btn' style='" + xStyle + "'>X</div>" +
+        "<div class='pv-btn' style='" + bStyle + "'>B</div><div class='pv-btn' style='" + aStyle + "'>A</div>" +
+      "</div>"
+    : "<div class='pv-abxy' style='transform:scale(" + (isCompact ? "0.86" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.98") + "'>" +
+        "<span></span><div class='pv-btn' style='" + xStyle + "'>X</div><span></span>" +
+        "<div class='pv-btn' style='" + yStyle + "'>Y</div><span></span><div class='pv-btn' style='" + aStyle + "'>A</div>" +
+        "<span></span><div class='pv-btn' style='" + bStyle + "'>B</div><span></span>" +
+      "</div>";
   box.innerHTML =
-    "<div class='pv-screen'>Gioco (" + (isNeon ? "Cabinato Neon" : isCompact ? "Compatto" : "Classico") + ")</div>" +
+    "<div class='pv-screen'>Gioco (" + title + ")</div>" +
     "<div class='pv-controls'>" +
       leftHtml +
       "<div class='pv-mid'>" +
         "<div class='pv-row'><span class='pv-pill' style='" + pillStyle + "'>Coin</span><span class='pv-pill' style='" + pillStyle + "'>Start</span></div>" +
         "<div class='pv-row'><span class='pv-pill' style='" + pillStyle + "'>Fast</span><span class='pv-pill' style='" + pillStyle + "'>Slow</span></div>" +
       "</div>" +
-      "<div class='pv-abxy' style='transform:scale(" + (isCompact ? "0.86" : "1") + ");opacity:" + (isCompact ? "0.6" : "0.98") + "'>" +
-        "<span></span><div class='pv-btn' style='" + xStyle + "'>X</div><span></span>" +
-        "<div class='pv-btn' style='" + yStyle + "'>Y</div><span></span><div class='pv-btn' style='" + aStyle + "'>A</div>" +
-        "<span></span><div class='pv-btn' style='" + bStyle + "'>B</div><span></span>" +
-      "</div>" +
+      abHtml +
     "</div>" +
     "<div class='pv-safe'>Area sicura sopra la barra Android (Fast / Slow ben visibili)</div>";
 }

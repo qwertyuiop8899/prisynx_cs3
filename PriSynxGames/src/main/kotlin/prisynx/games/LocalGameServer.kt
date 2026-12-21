@@ -596,9 +596,10 @@ object LocalGameServer {
               .psg-pad button.psg-ok{width:62px;border-color:#22c55e;color:#fff;background:rgba(21,128,61,.75);box-shadow:0 0 12px rgba(34,197,94,.45)}
             """
             else -> """
-              .psg-pad{position:fixed;bottom:36px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.8}
-              .psg-pad button{pointer-events:auto;width:46px;height:46px;border-radius:12px;border:1px solid rgba(255,255,255,.45);background:rgba(20,20,38,.78);color:#fff;font-weight:700;font-size:17px}
-              .psg-pad button.psg-ok{width:62px}
+              .psg-pad{position:fixed;bottom:36px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none;z-index:99;opacity:.85}
+              .psg-dpad{background:rgba(17,24,39,.55);border:2px solid rgba(255,255,255,.14);padding:8px;border-radius:50%;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+              .psg-pad button{pointer-events:auto;width:44px;height:44px;border-radius:12px;border:1.5px solid rgba(255,255,255,.2);background:rgba(31,41,55,.88);color:#e5e7eb;font-weight:900;font-size:16px}
+              .psg-pad button.psg-ok{width:68px;height:68px;border-radius:50%;font-size:20px;border:2px solid rgba(252,165,165,.45);background:radial-gradient(circle at 35% 30%,#d32f2f 0%,#8b0000 85%,#4f0000 100%);color:#fff;box-shadow:0 5px 16px rgba(0,0,0,.7)}
             """
         }
         val overlay = """
@@ -631,43 +632,54 @@ object LocalGameServer {
 
     private fun customGamepadJson(core: String, touchStyle: String): String {
         val leftType = if (touchStyle == GamesSettings.TOUCH_NEON) "zone" else "dpad"
+        val isAyu = touchStyle == GamesSettings.TOUCH_CLASSIC
         val isArcade = core.lowercase() in setOf(
             "arcade", "fbneo", "mame2003", "mame2003_plus", "fbalpha2012_cps1", "fbalpha2012_cps2"
         )
         val selectLabel = if (isArcade) "Coin" else "Select"
         val rightButtons = when (core.lowercase()) {
-            "nes" -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":68,"bold":true,"input_value":0},
-              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8}
+            "nes" -> if (isAyu) """
+              {"type":"button","text":"B","id":"b","location":"right","right":64,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":2,"top":44,"bold":true,"input_value":8}
+            """ else """
+              {"type":"button","text":"B","id":"b","location":"right","right":64,"top":68,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":8,"top":46,"bold":true,"input_value":8}
             """
             "gb", "gba" -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":78,"top":68,"bold":true,"input_value":0},
-              {"type":"button","text":"A","id":"a","location":"right","right":10,"top":46,"bold":true,"input_value":8},
-              {"type":"button","text":"L","id":"l","location":"left","left":8,"top":-82,"bold":true,"block":true,"input_value":10},
-              {"type":"button","text":"R","id":"r","location":"right","right":8,"top":-82,"bold":true,"block":true,"input_value":11}
+              {"type":"button","text":"B","id":"b","location":"right","right":64,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":2,"top":44,"bold":true,"input_value":8},
+              {"type":"button","text":"L","id":"l","location":"left","left":6,"top":-80,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":6,"top":-80,"bold":true,"block":true,"input_value":11}
             """
             "segamd" -> """
-              {"type":"button","text":"A","id":"a","location":"right","right":132,"top":68,"bold":true,"input_value":1},
-              {"type":"button","text":"B","id":"b","location":"right","right":70,"top":68,"bold":true,"input_value":0},
-              {"type":"button","text":"C","id":"c","location":"right","right":8,"top":68,"bold":true,"input_value":8},
-              {"type":"button","text":"X","id":"x","location":"right","right":132,"top":6,"bold":true,"input_value":10},
-              {"type":"button","text":"Y","id":"y","location":"right","right":70,"top":6,"bold":true,"input_value":9},
-              {"type":"button","text":"Z","id":"z","location":"right","right":8,"top":6,"bold":true,"input_value":11}
+              {"type":"button","text":"A","id":"a","location":"right","right":92,"top":72,"bold":true,"input_value":1},
+              {"type":"button","text":"B","id":"b","location":"right","right":46,"top":72,"bold":true,"input_value":0},
+              {"type":"button","text":"C","id":"c","location":"right","right":0,"top":72,"bold":true,"input_value":8},
+              {"type":"button","text":"X","id":"x","location":"right","right":92,"top":10,"bold":true,"input_value":10},
+              {"type":"button","text":"Y","id":"y","location":"right","right":46,"top":10,"bold":true,"input_value":9},
+              {"type":"button","text":"Z","id":"z","location":"right","right":0,"top":10,"bold":true,"input_value":11}
             """
-            else -> """
-              {"type":"button","text":"B","id":"b","location":"right","right":58,"top":78,"bold":true,"input_value":0},
-              {"type":"button","text":"A","id":"a","location":"right","right":6,"top":46,"bold":true,"input_value":8},
-              {"type":"button","text":"Y","id":"y","location":"right","right":106,"top":46,"bold":true,"input_value":1},
-              {"type":"button","text":"X","id":"x","location":"right","right":58,"top":14,"bold":true,"input_value":9},
-              {"type":"button","text":"L","id":"l","location":"left","left":8,"top":-82,"bold":true,"block":true,"input_value":10},
-              {"type":"button","text":"R","id":"r","location":"right","right":8,"top":-82,"bold":true,"block":true,"input_value":11}
+            else -> if (isAyu) """
+              {"type":"button","text":"B","id":"b","location":"right","right":64,"top":74,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":2,"top":46,"bold":true,"input_value":8},
+              {"type":"button","text":"Y","id":"y","location":"right","right":68,"top":12,"bold":true,"input_value":1},
+              {"type":"button","text":"X","id":"x","location":"right","right":8,"top":-10,"bold":true,"input_value":9},
+              {"type":"button","text":"L","id":"l","location":"left","left":6,"top":-80,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":6,"top":-80,"bold":true,"block":true,"input_value":11}
+            """ else """
+              {"type":"button","text":"B","id":"b","location":"right","right":54,"top":76,"bold":true,"input_value":0},
+              {"type":"button","text":"A","id":"a","location":"right","right":4,"top":46,"bold":true,"input_value":8},
+              {"type":"button","text":"Y","id":"y","location":"right","right":96,"top":46,"bold":true,"input_value":1},
+              {"type":"button","text":"X","id":"x","location":"right","right":54,"top":14,"bold":true,"input_value":9},
+              {"type":"button","text":"L","id":"l","location":"left","left":6,"top":-80,"bold":true,"block":true,"input_value":10},
+              {"type":"button","text":"R","id":"r","location":"right","right":6,"top":-80,"bold":true,"block":true,"input_value":11}
             """
         }
         val centerButtons = """
-          {"type":"button","text":"$selectLabel","id":"select","location":"center","left":-4,"top":-8,"fontSize":13,"block":true,"input_value":2},
-          {"type":"button","text":"Start","id":"start","location":"center","left":64,"top":-8,"fontSize":13,"block":true,"input_value":3},
-          {"type":"button","text":"Fast","id":"speed_fast","location":"center","left":-14,"top":28,"fontSize":12,"block":true,"input_value":27},
-          {"type":"button","text":"Slow","id":"speed_slow","location":"center","left":74,"top":28,"fontSize":12,"block":true,"input_value":29}
+          {"type":"button","text":"$selectLabel","id":"select","location":"center","left":0,"top":-12,"fontSize":10,"block":true,"input_value":2},
+          {"type":"button","text":"Start","id":"start","location":"center","left":58,"top":-12,"fontSize":10,"block":true,"input_value":3},
+          {"type":"button","text":"Fast","id":"speed_fast","location":"center","left":0,"top":22,"fontSize":10,"block":true,"input_value":27},
+          {"type":"button","text":"Slow","id":"speed_slow","location":"center","left":58,"top":22,"fontSize":10,"block":true,"input_value":29}
         """
         return """[{"type":"$leftType","id":"dpad","location":"left","left":"50%","top":"50%","joystickInput":false,"inputValues":[4,5,6,7]},$rightButtons,$centerButtons]"""
             .replace("\n", "")
@@ -676,30 +688,49 @@ object LocalGameServer {
 
     private fun touchStyleCss(touchStyle: String): String {
         val safeZoneCss = """
-          .ejs_virtualGamepad_parent{bottom:90px!important;padding:0 10px!important;box-sizing:border-box!important}
-          .ejs_virtualGamepad_left{left:14px!important}
-          .ejs_virtualGamepad_right{right:14px!important}
-          .ejs_virtualGamepad_bottom{bottom:36px!important}
+          .ejs_virtualGamepad_parent{bottom:92px!important;padding:0 8px!important;box-sizing:border-box!important}
+          .ejs_virtualGamepad_left{left:10px!important}
+          .ejs_virtualGamepad_right{right:10px!important}
+          .ejs_virtualGamepad_bottom{bottom:26px!important;height:50px!important;width:108px!important;margin-left:-54px!important}
         """.trimIndent()
         return when (touchStyle) {
             GamesSettings.TOUCH_OFF -> ".ejs_virtualGamepad_parent{display:none!important}"
             GamesSettings.TOUCH_COMPACT -> """
               $safeZoneCss
-              .ejs_virtualGamepad_parent{bottom:78px!important;opacity:.56}
-              .ejs_virtualGamepad_button{width:40px!important;height:40px!important;font-size:14px!important;border:1px solid rgba(255,255,255,.35)!important;background:rgba(12,10,28,.72)!important}
-              .ejs_virtualGamepad_bottom{bottom:32px!important;opacity:.7;transform:scale(.88)}
+              .ejs_virtualGamepad_parent{bottom:84px!important;opacity:.56}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button:not(.b_r){width:40px!important;height:40px!important;line-height:38px!important;font-size:15px!important;border:1px solid rgba(255,255,255,.35)!important;background:rgba(12,10,28,.72)!important}
+              .ejs_virtualGamepad_button.b_l,.ejs_virtualGamepad_button.b_r,.ejs_virtualGamepad_bottom .ejs_virtualGamepad_button{width:50px!important;height:24px!important;line-height:22px!important;font-size:10px!important;border-radius:10px!important;border:1px solid rgba(255,255,255,.3)!important;background:rgba(12,10,28,.72)!important;color:#e2e8f0!important}
+              .ejs_virtualGamepad_bottom{bottom:24px!important;opacity:.75;transform:scale(.9)}
             """.trimIndent()
             GamesSettings.TOUCH_NEON -> """
               $safeZoneCss
               .ejs_virtualGamepad_parent{opacity:.9}
-              .ejs_virtualGamepad_button{border:2px solid #a78bfa!important;background:rgba(20,12,48,.8)!important;color:#fef08a!important;box-shadow:0 0 12px rgba(167,139,250,.45)}
-              #a.ejs_virtualGamepad_button{border-color:#22c55e!important;box-shadow:0 0 12px rgba(34,197,94,.45)}
-              #b.ejs_virtualGamepad_button{border-color:#ef4444!important;box-shadow:0 0 12px rgba(239,68,68,.45)}
-              #x.ejs_virtualGamepad_button,#c.ejs_virtualGamepad_button{border-color:#38bdf8!important;box-shadow:0 0 12px rgba(56,189,248,.45)}
-              #y.ejs_virtualGamepad_button,#z.ejs_virtualGamepad_button{border-color:#facc15!important;box-shadow:0 0 12px rgba(250,204,21,.45)}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button:not(.b_r){border:2px solid #a78bfa!important;background:rgba(20,12,48,.82)!important;color:#fef08a!important;box-shadow:0 0 12px rgba(167,139,250,.45)!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_a{border-color:#22c55e!important;color:#86efac!important;box-shadow:0 0 12px rgba(34,197,94,.45)!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_b{border-color:#ef4444!important;color:#fca5a5!important;box-shadow:0 0 12px rgba(239,68,68,.45)!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_x,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_c{border-color:#38bdf8!important;color:#7dd3fc!important;box-shadow:0 0 12px rgba(56,189,248,.45)!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_y,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_z{border-color:#facc15!important;color:#fde047!important;box-shadow:0 0 12px rgba(250,204,21,.45)!important}
+              .ejs_virtualGamepad_button.b_l,.ejs_virtualGamepad_button.b_r,.ejs_virtualGamepad_bottom .ejs_virtualGamepad_button{width:50px!important;height:25px!important;line-height:23px!important;font-size:10px!important;font-weight:800!important;border-radius:12px!important;border:1.5px solid #a78bfa!important;background:rgba(20,12,48,.82)!important;color:#e9d5ff!important;box-shadow:0 0 8px rgba(167,139,250,.35)!important}
               .ejs_dpad_main,.ejs_virtualGamepad_zone{filter:drop-shadow(0 0 10px rgba(167,139,250,.55))}
             """.trimIndent()
-            else -> safeZoneCss
+            else -> """
+              $safeZoneCss
+              .ejs_virtualGamepad_parent{opacity:.85}
+              .ejs_virtualGamepad_left{width:136px!important;height:136px!important;left:10px!important;border-radius:50%!important;background:rgba(17,24,39,.55)!important;border:2px solid rgba(255,255,255,.14)!important;box-shadow:0 6px 20px rgba(0,0,0,.6)!important}
+              .ejs_virtualGamepad_right{width:136px!important;height:136px!important;right:10px!important}
+              .ejs_dpad_main{inset:13px!important;width:auto!important;height:auto!important;opacity:.94!important}
+              .ejs_dpad_bar{background:rgba(55,65,81,.92)!important;border:1px solid rgba(255,255,255,.22)!important;box-sizing:border-box!important}
+              .ejs_dpad_left_pressed .ejs_dpad_horizontal:before{border-right-color:#f59e0b!important}
+              .ejs_dpad_right_pressed .ejs_dpad_horizontal:after{border-left-color:#f59e0b!important}
+              .ejs_dpad_up_pressed .ejs_dpad_vertical:before{border-bottom-color:#f59e0b!important}
+              .ejs_dpad_down_pressed .ejs_dpad_vertical:after{border-top-color:#f59e0b!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button:not(.b_r){width:60px!important;height:60px!important;line-height:56px!important;font-size:21px!important;font-weight:900!important;border-radius:50%!important;color:#fff!important;text-shadow:0 1px 3px rgba(0,0,0,.8)!important;box-shadow:0 5px 16px rgba(0,0,0,.7)!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_a,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_b,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_c{background:radial-gradient(circle at 35% 30%,#d32f2f 0%,#8b0000 85%,#4f0000 100%)!important;border:2px solid rgba(252,165,165,.45)!important;color:#fff!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_y,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_tb{width:46px!important;height:46px!important;line-height:42px!important;font-size:14px!important;background:radial-gradient(circle at 35% 30%,#374151 0%,#1f2937 85%,#111827 100%)!important;border:2px solid rgba(245,158,11,.55)!important;color:#f59e0b!important}
+              .ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_x,.ejs_virtualGamepad_right .ejs_virtualGamepad_button.b_z{width:46px!important;height:46px!important;line-height:42px!important;font-size:14px!important;background:radial-gradient(circle at 35% 30%,#374151 0%,#1f2937 85%,#111827 100%)!important;border:2px solid rgba(56,189,248,.55)!important;color:#38bdf8!important}
+              .ejs_virtualGamepad_button.b_l,.ejs_virtualGamepad_button.b_r,.ejs_virtualGamepad_bottom .ejs_virtualGamepad_button{width:50px!important;height:25px!important;line-height:23px!important;font-size:10px!important;font-weight:800!important;letter-spacing:.6px!important;border-radius:12px!important;background:rgba(31,41,55,.78)!important;border:1px solid rgba(255,255,255,.2)!important;color:#d1d5db!important;box-shadow:0 3px 8px rgba(0,0,0,.5)!important}
+              .ejs_virtualGamepad_button_down{transform:scale(.92)!important;filter:brightness(1.35)!important}
+            """.trimIndent()
         }
     }
 
