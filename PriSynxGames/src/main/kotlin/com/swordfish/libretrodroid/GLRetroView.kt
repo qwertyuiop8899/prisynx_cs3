@@ -98,32 +98,52 @@ class GLRetroView(
         isCreated = true
     }
 
-    /** Stops emulation and releases the core. Returns the SRAM (battery save) if available. */
-    fun stop(): ByteArray? {
+    /** Main thread: SRAM recovered when the view is torn down without [shutdown]. */
+    var onLateSram: ((ByteArray) -> Unit)? = null
+
+    private fun destroyOnGlThread(withState: Boolean): Pair<ByteArray?, ByteArray?> {
+        if (!isCreated) return Pair(null, null)
+        var state: ByteArray? = null
         var sram: ByteArray? = null
         if (isGameLoaded && !isAborted) {
-            sram = runCatching { runOnEmulationThread { LibretroDroid.serializeSRAM() } }.getOrNull()
+            if (withState) state = runCatching { LibretroDroid.serializeState() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            sram = runCatching { LibretroDroid.serializeSRAM() }.getOrNull()?.takeIf { it.isNotEmpty() }
         }
+        isCreated = false
+        runCatching { LibretroDroid.pause() }
+        runCatching { LibretroDroid.destroy() }
+        return Pair(state, sram)
+    }
+
+    /**
+     * Saves state (optional) and SRAM, then releases the core on the GL thread.
+     * Call from a background thread while the view is still attached.
+     */
+    fun shutdown(withState: Boolean): Pair<ByteArray?, ByteArray?> {
+        if (!isCreated) return Pair(null, null)
         isEmulationReady = false
-        runCatching { onPause() }
+        return runCatching { runOnEmulationThread(15000) { destroyOnGlThread(withState) } }.getOrNull() ?: Pair(null, null)
+    }
+
+    override fun onDetachedFromWindow() {
         if (isCreated) {
-            runCatching { LibretroDroid.pause() }
-            runCatching { LibretroDroid.destroy() }
-            isCreated = false
+            isEmulationReady = false
+            val r = runCatching { runOnEmulationThread(2500) { destroyOnGlThread(false) } }.getOrNull()
+            r?.second?.let { sram -> onLateSram?.invoke(sram) }
         }
-        return sram?.takeIf { it.isNotEmpty() }
+        super.onDetachedFromWindow()
     }
 
     fun isRunning() = isGameLoaded && isEmulationReady && !isAborted
 
     fun saveState(): ByteArray? {
         if (!isGameLoaded || isAborted) return null
-        return runCatching { runOnEmulationThread { LibretroDroid.serializeState() } }.getOrNull()?.takeIf { it.isNotEmpty() }
+        return runCatching { runOnEmulationThread(8000) { if (isCreated) LibretroDroid.serializeState() else null } }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
     fun loadState(state: ByteArray): Boolean {
         if (!isGameLoaded || isAborted) return false
-        return runCatching { runOnEmulationThread { LibretroDroid.unserializeState(state) } }.getOrNull() == true
+        return runCatching { runOnEmulationThread(8000) { isCreated && LibretroDroid.unserializeState(state) } }.getOrNull() == true
     }
 
     /** Freezes emulation and audio, keeping the last frame on screen. */
@@ -131,35 +151,35 @@ class GLRetroView(
         if (isPaused || !isEmulationReady) return
         isPaused = true
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
-        queueEvent { catchExceptions { LibretroDroid.pause() } }
+        queueEvent { catchExceptions { if (isCreated) LibretroDroid.pause() } }
     }
 
     fun resumeEmulation() {
         if (!isPaused) return
         isPaused = false
-        queueEvent { catchExceptions { LibretroDroid.resume() } }
+        queueEvent { catchExceptions { if (isCreated) LibretroDroid.resume() } }
         renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
     }
 
     fun setFastForward(enabled: Boolean) {
-        queueEvent { catchExceptions { LibretroDroid.setFrameSpeed(if (enabled) 2 else 1) } }
+        queueEvent { catchExceptions { if (isCreated) LibretroDroid.setFrameSpeed(if (enabled) 2 else 1) } }
     }
 
     /** Portrait with on-screen controls: draw the game at the top. */
     fun setAlignTop(top: Boolean) {
-        queueEvent { catchExceptions { LibretroDroid.setViewportAlignment(if (top) 1 else 0) } }
+        queueEvent { catchExceptions { if (isCreated) LibretroDroid.setViewportAlignment(if (top) 1 else 0) } }
     }
 
     fun reset() {
-        if (isGameLoaded) queueEvent { catchExceptions { LibretroDroid.reset() } }
+        if (isGameLoaded) queueEvent { catchExceptions { if (isCreated) LibretroDroid.reset() } }
     }
 
     fun sendKeyEvent(action: Int, keyCode: Int, port: Int = 0) {
-        if (isEmulationReady) queueEvent { LibretroDroid.onKeyEvent(port, action, keyCode) }
+        if (isEmulationReady) queueEvent { if (isCreated) LibretroDroid.onKeyEvent(port, action, keyCode) }
     }
 
     fun sendMotionEvent(source: Int, xAxis: Float, yAxis: Float, port: Int = 0) {
-        if (isEmulationReady) queueEvent { LibretroDroid.onMotionEvent(port, source, xAxis, yAxis) }
+        if (isEmulationReady) queueEvent { if (isCreated) LibretroDroid.onMotionEvent(port, source, xAxis, yAxis) }
     }
 
     private fun portOf(event: InputEvent?): Int {
@@ -230,12 +250,12 @@ class GLRetroView(
 
     private inner class Renderer : GLSurfaceView.Renderer {
         override fun onDrawFrame(gl: GL10) = catchExceptions {
-            if (isEmulationReady && !isPaused) LibretroDroid.step(this@GLRetroView)
+            if (isEmulationReady && !isPaused && isCreated) LibretroDroid.step(this@GLRetroView)
         }
 
         override fun onSurfaceChanged(gl: GL10, width: Int, height: Int) = catchExceptions {
             Thread.currentThread().priority = Thread.MAX_PRIORITY
-            LibretroDroid.onSurfaceChanged(width, height)
+            if (isCreated) LibretroDroid.onSurfaceChanged(width, height)
         }
 
         override fun onSurfaceCreated(gl: GL10, config: EGLConfig) = catchExceptions {
@@ -281,18 +301,20 @@ class GLRetroView(
         }
     }
 
-    private fun <T> runOnEmulationThread(block: () -> T): T? {
+    private fun <T> runOnEmulationThread(timeoutMs: Long = 3000, block: () -> T): T? {
         if (Thread.currentThread() === glThread) return block()
         val latch = CountDownLatch(1)
         var result: T? = null
         queueEvent {
             try {
                 result = block()
+            } catch (e: Throwable) {
+                Log.e(TAG_LOG, "Emulation thread task failed", e)
             } finally {
                 latch.countDown()
             }
         }
-        latch.await(3, TimeUnit.SECONDS)
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         return result
     }
 
@@ -304,9 +326,9 @@ class GLRetroView(
     /** Called from the JNI side (GL thread) when the core changes geometry. */
     fun refreshAspectRatio() {
         if (Thread.currentThread() === glThread) {
-            LibretroDroid.refreshAspectRatio()
+            if (isCreated) LibretroDroid.refreshAspectRatio()
         } else {
-            queueEvent { catchExceptions { LibretroDroid.refreshAspectRatio() } }
+            queueEvent { catchExceptions { if (isCreated) LibretroDroid.refreshAspectRatio() } }
         }
     }
 

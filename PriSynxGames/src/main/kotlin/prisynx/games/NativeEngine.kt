@@ -177,6 +177,20 @@ object NativeEngine {
         return so.takeIf { it.exists() && isElf(it) }
     }
 
+    private var runCounter = 0
+
+    /**
+     * Some cores keep global state that is not reset by retro_deinit; loading a copy with a new
+     * file name each launch makes dlopen map a clean instance (Lemuroid uses a separate process).
+     */
+    private fun freshCoreCopy(coreFile: File): File? = runCatching {
+        val dir = File(baseDir(), "run").apply { mkdirs() }
+        dir.listFiles()?.forEach { runCatching { it.delete() } }
+        val copy = File(dir, "${coreFile.nameWithoutExtension}_${System.currentTimeMillis()}_${runCounter++}.so")
+        coreFile.copyTo(copy, overwrite = true)
+        copy.takeIf { it.length() == coreFile.length() }
+    }.getOrNull()
+
     private fun prepareRom(game: GameItem, core: String): File? {
         val src = if (AyuGames.isAyu(game)) AyuGames.extractRom(game) else LocalGameServer.fetchRom(game.romUrl)
         if (src == null) {
@@ -273,13 +287,14 @@ object NativeEngine {
             toast(activity, "Core $coreName non disponibile (${lastError}). Uso l'emulatore web.", true)
             return false
         }
+        val runCore = freshCoreCopy(coreFile) ?: coreFile
         val rom = prepareRom(game, core)
         if (rom == null) {
             toast(activity, "ROM non pronta (${lastError}). Uso l'emulatore web.", true)
             return false
         }
         main.post {
-            runCatching { NativeSession(activity, game, core, coreFile, rom, systemDir(), savesDir()).show() }
+            runCatching { NativeSession(activity, game, core, runCore, rom, systemDir(), savesDir()).show() }
                 .onFailure { toast(activity, "Motore nativo: ${it.message}", true) }
         }
         return true

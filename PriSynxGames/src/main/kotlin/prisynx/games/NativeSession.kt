@@ -65,6 +65,7 @@ class NativeSession(
     private var startPrompt = false
     private var editing = false
     private var busy = false
+    private var exiting = false
     private var fastForward = false
     private var slot = (GamesSettings.getPref("native_slot")?.toIntOrNull() ?: 1).coerceIn(1, 3)
     private var prevOrientation: Int? = null
@@ -102,6 +103,7 @@ class NativeSession(
         view.create()
         view.onReady = { onReady() }
         view.onGamepadInput = { pad?.hideForGamepad() }
+        view.onLateSram = { sram -> if (!failed) Thread { writeAtomic(sramFile, sram) }.start() }
 
         root = FrameLayout(activity).apply { setBackgroundColor(Color.BLACK) }
         root.addView(view, full())
@@ -190,6 +192,7 @@ class NativeSession(
     private fun onKey(keyCode: Int, event: KeyEvent): Boolean {
         val up = event.action == KeyEvent.ACTION_UP
         val down = event.action == KeyEvent.ACTION_DOWN
+        if (exiting) return true
         if (editing) {
             if (isBack(keyCode) || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
                 if (up) finishEditing()
@@ -239,7 +242,7 @@ class NativeSession(
     // ---------------------------------------------------------------- menu
 
     private fun openMenu() {
-        if (menuOpen || editing || !ready || failed) return
+        if (menuOpen || editing || !ready || failed || exiting) return
         pad?.releaseAll()
         view.pauseEmulation()
         startPrompt = false
@@ -457,6 +460,7 @@ class NativeSession(
     }.getOrDefault(false)
 
     private fun autosaveAsync() {
+        if (exiting) return
         Thread {
             view.saveState()?.let { writeAtomic(autoFile, it) }
         }.start()
@@ -513,7 +517,7 @@ class NativeSession(
     // Some cores (N64) accept a state only after a few frames have run.
     private fun retryLoad(bytes: ByteArray, left: Int) {
         main.postDelayed({
-            if (!dialog.isShowing) return@postDelayed
+            if (!dialog.isShowing || exiting) return@postDelayed
             Thread {
                 val ok = view.loadState(bytes)
                 main.post {
@@ -609,20 +613,28 @@ class NativeSession(
     // ---------------------------------------------------------------- exit
 
     private fun exit() {
-        runCatching { dialog.dismiss() }
+        if (exiting) return
+        exiting = true
+        pad?.releaseAll()
+        panel.removeAllViews()
+        title("Salvataggio…")
+        subtitle("Chiudo il gioco e salvo la partita")
+        if (menuLayer.visibility != View.VISIBLE) showLayer()
+        val withState = ready && !failed
+        Thread {
+            val (state, sram) = view.shutdown(withState)
+            if (!failed) {
+                state?.let { writeAtomic(autoFile, it) }
+                sram?.let { writeAtomic(sramFile, it) }
+            }
+            main.post { runCatching { dialog.dismiss() } }
+        }.start()
     }
 
     private fun onDismiss() {
+        exiting = true
         pad?.releaseAll()
-        val state = if (ready && !failed) runCatching { view.saveState() }.getOrNull() else null
-        val sram = runCatching { view.stop() }.getOrNull()
         prevOrientation?.let { runCatching { activity.requestedOrientation = it } }
-        if (!failed) {
-            Thread {
-                state?.let { writeAtomic(autoFile, it) }
-                sram?.let { writeAtomic(sramFile, it) }
-            }.start()
-        }
         runCatching { root.removeAllViews() }
     }
 }
