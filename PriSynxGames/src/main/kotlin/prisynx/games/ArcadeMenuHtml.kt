@@ -284,6 +284,7 @@ object ArcadeMenuHtml {
     </div>
     <div class="meta" id="cacheInfo"></div>
     <div class="modal-actions">
+      <button class="btn" id="diagBtn" onclick="location.href='/diag.html'">Diagnostica</button>
       <button class="btn warn" id="clearCacheBtn">Svuota Cache</button>
       <button class="btn" id="resetOptBtn">Ripristina Default</button>
       <button class="btn" id="closeOptBtn">Chiudi</button>

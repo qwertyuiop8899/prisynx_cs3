@@ -181,6 +181,17 @@ object LocalGameServer {
                         }
                     }
                     path == "/api/settings" -> handleSettingsApi(method, input, contentLength, out, isHead)
+                    path == "/diag.html" -> sendBytes(
+                        out, 200, "text/html; charset=utf-8", DiagHtml.HTML.toByteArray(Charsets.UTF_8), headOnly = isHead
+                    )
+                    path == "/api/diag" -> {
+                        if (query["fps"] == "1") GamesSettings.showFps = true
+                        if (query["fps"] == "0") GamesSettings.showFps = false
+                        sendBytes(
+                            out, 200, "application/json; charset=utf-8",
+                            DiagHtml.deviceJson().toByteArray(Charsets.UTF_8), headOnly = isHead
+                        )
+                    }
                     path == "/api/cache/clear" -> {
                         GamesSettings.clearRomCache()
                         sendBytes(
@@ -794,7 +805,8 @@ object LocalGameServer {
             else customGamepadJson(core, touchStyle)
         val vgOpt = if (touchStyle == GamesSettings.TOUCH_OFF) "disabled" else "enabled"
         // Lightweight mode (TV sticks): automatic frame skipping and low N64 internal resolution.
-        val liteOpts = if (!lite) "" else
+        val fpsOpt = if (GamesSettings.showFps) ",\"fps\":\"show\"" else ""
+        val liteOpts = fpsOpt + if (!lite) "" else
             ",\"fceumm_frameskip\":\"auto\",\"snes9x_frameskip\":\"auto\",\"mgba_frameskip\":\"auto\",\"genesis_plus_gx_frameskip\":\"auto\",\"mame2003-plus_frameskip\":\"auto\",\"fbneo-frameskip-type\":\"Auto\",\"mupen64plus-43screensize\":\"320x240\",\"mupen64plus-FrameDuping\":\"True\""
         val defaultOptsJs =
             """{"virtual-gamepad":"$vgOpt","mame2003-plus_skip_disclaimer":"enabled","mame2003-plus_skip_warnings":"enabled"$liteOpts}"""

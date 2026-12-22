@@ -94,9 +94,32 @@ object GameWebViewDialog {
                     webView.destroy()
                 }
             }
+            runCatching { prefer60Hz(activity, dialog) }
             dialog.show()
             webView.requestFocus()
             webView.loadUrl(url)
         }
+    }
+
+    /**
+     * Many TVs/boxes in Europe output 50 Hz: 60 fps games then stutter and slow down.
+     * Ask for a ~60 Hz mode with the same resolution while the game window is shown.
+     */
+    @Suppress("DEPRECATION")
+    private fun prefer60Hz(activity: Activity, dialog: Dialog) {
+        if (Build.VERSION.SDK_INT < 23) return
+        val display = activity.windowManager.defaultDisplay
+        val cur = display.mode
+        if (cur.refreshRate >= 59f) return
+        val best = display.supportedModes
+            .filter {
+                it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight &&
+                    it.refreshRate in 59f..61f
+            }
+            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) } ?: return
+        val window = dialog.window ?: return
+        val lp = window.attributes
+        lp.preferredDisplayModeId = best.modeId
+        window.attributes = lp
     }
 }

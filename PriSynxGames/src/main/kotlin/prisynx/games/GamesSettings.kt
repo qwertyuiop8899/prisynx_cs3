@@ -125,6 +125,12 @@ object GamesSettings {
             else -> isTvDevice
         }
 
+    var showFps: Boolean
+        get() = prefs?.getBoolean("show_fps", false) ?: false
+        set(value) {
+            prefs?.edit()?.putBoolean("show_fps", value)?.apply()
+        }
+
     /** Run the cloudstream-games NES/GBA ROMs in EmulatorJS instead of Ayu's JS emulators. */
     var ayuFastEngine: Boolean
         get() = prefs?.getBoolean("ayu_fast", memAyuFast) ?: memAyuFast
