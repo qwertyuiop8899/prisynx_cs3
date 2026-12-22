@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -50,7 +51,23 @@ object GameWebViewDialog {
                     cacheMode = WebSettings.LOAD_DEFAULT
                 }
                 webChromeClient = WebChromeClient()
-                webViewClient = WebViewClient()
+                webViewClient = object : WebViewClient() {
+                    private fun intercept(view: WebView, url: String): Boolean {
+                        val game = NativeEngine.gameFromMenuUrl(url) ?: return false
+                        Thread {
+                            if (!NativeEngine.launch(activity, game)) {
+                                Handler(Looper.getMainLooper()).post { runCatching { view.loadUrl(url) } }
+                            }
+                        }.start()
+                        return true
+                    }
+
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                        request.isForMainFrame && intercept(view, request.url.toString())
+
+                    @Deprecated("Deprecated in Java")
+                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = intercept(view, url)
+                }
             }
             if (Build.VERSION.SDK_INT >= 26) {
                 webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)

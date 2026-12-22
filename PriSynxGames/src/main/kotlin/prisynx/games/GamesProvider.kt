@@ -578,6 +578,9 @@ class GamesProvider : MainAPI() {
             fetchCatalog(force = true)
         }
         val activity = CommonActivity.activity ?: return false
+        if (NativeEngine.shouldUse(game) && NativeEngine.launch(activity, game)) {
+            return true
+        }
         if (AyuGames.isAyu(game) && (!GamesSettings.ayuFastEngine || AyuGames.fastCore(game) == null)) {
             AyuGames.launch(activity, game)
             return true

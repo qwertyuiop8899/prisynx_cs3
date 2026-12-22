@@ -28,6 +28,7 @@ object DiagHtml {
             o.put("lowPerf", GamesSettings.lowPerf)
             o.put("perfMode", GamesSettings.perfMode)
             o.put("showFps", GamesSettings.showFps)
+            o.put("engine", JSONObject(NativeEngine.infoJson()))
         }
         runCatching {
             val ctx = GamesSettings.appContext
@@ -143,6 +144,7 @@ function run(){
         row("WebGL", gli.renderer + (gli.webgl2 ? " · WebGL2" : " · solo WebGL1"), gli.webgl2 ? "" : "warn");
         row("Schermo pagina", window.innerWidth + "x" + window.innerHeight + " · densità " + window.devicePixelRatio);
         row("TV rilevata / Modalità leggera", (dev.isTv ? "sì" : "no") + " / " + (dev.lowPerf ? "attiva" : "spenta") + " (" + (dev.perfMode || "auto") + ")");
+        if (dev.engine) row("Motore nativo", "modalità " + dev.engine.mode + " · ABI " + dev.engine.abi + " · " + (dev.engine.loaded ? "caricato" : "non ancora caricato") + (dev.engine.lastError ? " · errore: " + dev.engine.lastError : ""), dev.engine.lastError ? "bad" : "");
         row("Contatore FPS nei giochi", dev.showFps ? "attivo" : "spento");
         var v = [];
         if (hz < 57) v.push("⚠ Lo schermo aggiorna a " + hz.toFixed(0) + " Hz: i giochi sono a 60 fps, quindi scattano e rallentano. Imposta 60 Hz nelle impostazioni video del TV/box (es. 1080p 60Hz).");

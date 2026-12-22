@@ -1,0 +1,275 @@
+/*
+ *     Copyright (C) 2022  Filippo Scognamiglio
+ *
+ *     This program is free software: you can redistribute it and/or modify
+ *     it under the terms of the GNU General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ *
+ *     Minimal port of LibretroDroid 0.14.0 GLRetroView for PriSynxGames: no androidx lifecycle /
+ *     coroutines (the host app classes are not guaranteed), explicit create/stop instead.
+ *     The native side calls back refreshAspectRatio() and sendRumbleEvent(IFF) on this class.
+ */
+
+package com.swordfish.libretrodroid
+
+import android.app.ActivityManager
+import android.content.Context
+import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+class GLRetroViewData {
+    var coreFilePath: String? = null
+    var gameFilePath: String? = null
+    var systemDirectory: String = ""
+    var savesDirectory: String = ""
+    var variables: Array<Variable> = arrayOf()
+    var saveRAMState: ByteArray? = null
+    var shaderType: Int = LibretroDroid.SHADER_DEFAULT
+    var preferLowLatencyAudio: Boolean = true
+    var skipDuplicateFrames: Boolean = false
+}
+
+class GLRetroView(
+    context: Context,
+    private val data: GLRetroViewData,
+    private val onError: (Int, String?) -> Unit,
+) : GLSurfaceView(context) {
+
+    private val openGLESVersion: Int = getGLESVersion(context)
+
+    @Volatile private var isGameLoaded = false
+    @Volatile private var isEmulationReady = false
+    @Volatile private var isAborted = false
+    @Volatile private var isCreated = false
+    @Volatile private var glThread: Thread? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    init {
+        preserveEGLContextOnPause = true
+        setEGLContextClientVersion(openGLESVersion)
+        setRenderer(Renderer())
+        keepScreenOn = true
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    /** Must be called on the UI thread before the view is attached to a window. */
+    fun create() = catchExceptions {
+        @Suppress("DEPRECATION")
+        val refreshRate = (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
+        LibretroDroid.create(
+            openGLESVersion,
+            data.coreFilePath,
+            data.systemDirectory,
+            data.savesDirectory,
+            data.variables,
+            GLRetroShader(data.shaderType),
+            refreshRate,
+            data.preferLowLatencyAudio,
+            false,
+            false,
+            data.skipDuplicateFrames,
+            null,
+            Locale.getDefault().language
+        )
+        LibretroDroid.setRumbleEnabled(false)
+        LibretroDroid.setViewportAlignment(0)
+        isCreated = true
+    }
+
+    /** Stops emulation and releases the core. Returns the SRAM (battery save) if available. */
+    fun stop(): ByteArray? {
+        var sram: ByteArray? = null
+        if (isGameLoaded && !isAborted) {
+            sram = runCatching { runOnEmulationThread { LibretroDroid.serializeSRAM() } }.getOrNull()
+        }
+        isEmulationReady = false
+        runCatching { onPause() }
+        if (isCreated) {
+            runCatching { LibretroDroid.pause() }
+            runCatching { LibretroDroid.destroy() }
+            isCreated = false
+        }
+        return sram?.takeIf { it.isNotEmpty() }
+    }
+
+    fun reset() {
+        if (isGameLoaded) queueEvent { catchExceptions { LibretroDroid.reset() } }
+    }
+
+    fun sendKeyEvent(action: Int, keyCode: Int, port: Int = 0) {
+        if (isEmulationReady) queueEvent { LibretroDroid.onKeyEvent(port, action, keyCode) }
+    }
+
+    fun sendMotionEvent(source: Int, xAxis: Float, yAxis: Float, port: Int = 0) {
+        if (isEmulationReady) queueEvent { LibretroDroid.onMotionEvent(port, source, xAxis, yAxis) }
+    }
+
+    private fun portOf(event: InputEvent?): Int {
+        val n = event?.device?.controllerNumber ?: 0
+        return if (n > 0) (n - 1).coerceAtMost(3) else 0
+    }
+
+    private fun mapKey(keyCode: Int): Int? = when (keyCode) {
+        // Android gamepad layout has A/B and X/Y swapped compared to the RetroPad
+        KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BUTTON_A
+        KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_BUTTON_B
+        KeyEvent.KEYCODE_BUTTON_X -> KeyEvent.KEYCODE_BUTTON_Y
+        KeyEvent.KEYCODE_BUTTON_Y -> KeyEvent.KEYCODE_BUTTON_X
+        // TV remote fallbacks
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> KeyEvent.KEYCODE_BUTTON_A
+        KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> KeyEvent.KEYCODE_BUTTON_START
+        KeyEvent.KEYCODE_MEDIA_REWIND -> KeyEvent.KEYCODE_BUTTON_SELECT
+        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START,
+        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2,
+        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2,
+        KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_UP_LEFT, KeyEvent.KEYCODE_DPAD_UP_RIGHT,
+        KeyEvent.KEYCODE_DPAD_DOWN_LEFT, KeyEvent.KEYCODE_DPAD_DOWN_RIGHT -> keyCode
+        else -> null
+    }
+
+    fun handleKey(event: KeyEvent): Boolean {
+        val mapped = mapKey(event.keyCode) ?: return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> sendKeyEvent(KeyEvent.ACTION_DOWN, mapped, portOf(event))
+            KeyEvent.ACTION_UP -> sendKeyEvent(KeyEvent.ACTION_UP, mapped, portOf(event))
+        }
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean =
+        (event != null && handleKey(event)) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean =
+        (event != null && handleKey(event)) || super.onKeyUp(keyCode, event)
+
+    override fun onGenericMotionEvent(event: MotionEvent?): Boolean {
+        if (event != null &&
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.action == MotionEvent.ACTION_MOVE
+        ) {
+            val port = portOf(event)
+            sendMotionEvent(
+                LibretroDroid.MOTION_SOURCE_DPAD,
+                event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), port
+            )
+            sendMotionEvent(
+                LibretroDroid.MOTION_SOURCE_ANALOG_LEFT,
+                event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y), port
+            )
+            sendMotionEvent(
+                LibretroDroid.MOTION_SOURCE_ANALOG_RIGHT,
+                event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ), port
+            )
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    private inner class Renderer : GLSurfaceView.Renderer {
+        override fun onDrawFrame(gl: GL10) = catchExceptions {
+            if (isEmulationReady) LibretroDroid.step(this@GLRetroView)
+        }
+
+        override fun onSurfaceChanged(gl: GL10, width: Int, height: Int) = catchExceptions {
+            Thread.currentThread().priority = Thread.MAX_PRIORITY
+            LibretroDroid.onSurfaceChanged(width, height)
+        }
+
+        override fun onSurfaceCreated(gl: GL10, config: EGLConfig) = catchExceptions {
+            glThread = Thread.currentThread()
+            Thread.currentThread().priority = Thread.MAX_PRIORITY
+            initializeCore()
+        }
+    }
+
+    private fun initializeCore() = catchExceptions {
+        if (isGameLoaded || !isCreated) return@catchExceptions
+        data.gameFilePath?.let { LibretroDroid.loadGameFromPath(it) }
+        data.saveRAMState?.let {
+            LibretroDroid.unserializeSRAM(it)
+            data.saveRAMState = null
+        }
+        LibretroDroid.onSurfaceCreated()
+        isGameLoaded = true
+        mainHandler.post {
+            catchExceptions {
+                if (!isCreated) return@catchExceptions
+                LibretroDroid.resume()
+                onResume()
+                isEmulationReady = true
+            }
+        }
+    }
+
+    private fun catchExceptions(block: () -> Unit) {
+        try {
+            if (isAborted) return
+            block()
+        } catch (e: RetroException) {
+            isAborted = true
+            isEmulationReady = false
+            mainHandler.post { onError(e.errorCode, null) }
+        } catch (e: Throwable) {
+            Log.e(TAG_LOG, "Error in GLRetroView", e)
+            isAborted = true
+            isEmulationReady = false
+            mainHandler.post { onError(LibretroDroid.ERROR_GENERIC, e.toString()) }
+        }
+    }
+
+    private fun <T> runOnEmulationThread(block: () -> T): T? {
+        if (Thread.currentThread() === glThread) return block()
+        val latch = CountDownLatch(1)
+        var result: T? = null
+        queueEvent {
+            try {
+                result = block()
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        return result
+    }
+
+    private fun getGLESVersion(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        return if (am.deviceConfigurationInfo.reqGlEsVersion >= 0x30000) 3 else 2
+    }
+
+    /** Called from the JNI side (GL thread) when the core changes geometry. */
+    fun refreshAspectRatio() {
+        if (Thread.currentThread() === glThread) {
+            LibretroDroid.refreshAspectRatio()
+        } else {
+            queueEvent { catchExceptions { LibretroDroid.refreshAspectRatio() } }
+        }
+    }
+
+    /** Called from the JNI side; rumble is disabled. */
+    @Suppress("UNUSED_PARAMETER")
+    fun sendRumbleEvent(port: Int, strengthWeak: Float, strengthStrong: Float) = Unit
+
+    companion object {
+        private const val TAG_LOG = "PriSynxGLRetroView"
+    }
+}

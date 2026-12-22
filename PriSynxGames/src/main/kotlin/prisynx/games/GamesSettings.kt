@@ -18,6 +18,10 @@ object GamesSettings {
 
     val VALID_TOUCH_STYLES = setOf(TOUCH_OFF, TOUCH_CLASSIC, TOUCH_COMPACT, TOUCH_NEON)
 
+    const val ENGINE_AUTO = "auto"
+    const val ENGINE_NATIVE = "native"
+    const val ENGINE_WEB = "web"
+    val VALID_ENGINES = setOf(ENGINE_AUTO, ENGINE_NATIVE, ENGINE_WEB)
     const val PERF_AUTO = "auto"
     const val PERF_ON = "on"
     const val PERF_OFF = "off"
@@ -125,6 +129,14 @@ object GamesSettings {
             else -> isTvDevice
         }
 
+    /** Emulation engine: auto = native libretro on TV, EmulatorJS (WebView) elsewhere. */
+    var engineMode: String
+        get() = prefs?.getString("engine_mode", ENGINE_AUTO)?.takeIf { it in VALID_ENGINES } ?: ENGINE_AUTO
+        set(value) {
+            val v = value.lowercase().trim().takeIf { it in VALID_ENGINES } ?: ENGINE_AUTO
+            prefs?.edit()?.putString("engine_mode", v)?.apply()
+        }
+
     var showFps: Boolean
         get() = prefs?.getBoolean("show_fps", false) ?: false
         set(value) {
@@ -159,6 +171,7 @@ object GamesSettings {
         memAyuFast = true
         prefs?.edit()
             ?.putString("perf_mode", PERF_AUTO)
+            ?.putString("engine_mode", ENGINE_AUTO)
             ?.putBoolean("ayu_fast", true)
             ?.putString("server_url", DEFAULT_SOURCE)
             ?.putString("bios_url", DEFAULT_NEOGEO_BIOS)

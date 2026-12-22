@@ -268,6 +268,14 @@ object ArcadeMenuHtml {
       <div class="pv-box" id="touchPreview"></div>
     </div>
     <div class="field">
+      <label>Motore di emulazione</label>
+      <div class="touch-grid" id="engineChoices">
+        <button class="pill-choice" data-engine="auto"><strong>Auto</strong><br/>Nativo su TV, web su telefono</button>
+        <button class="pill-choice" data-engine="native"><strong>Nativo (veloce)</strong><br/>Core libretro come RetroArch · NES SNES GB GBA Mega Drive</button>
+        <button class="pill-choice" data-engine="web"><strong>Web (EmulatorJS)</strong><br/>Tutte le console, comandi touch</button>
+      </div>
+    </div>
+    <div class="field">
       <label>Prestazioni (Modalità TV leggera)</label>
       <div class="touch-grid" id="perfChoices">
         <button class="pill-choice" data-perf="auto"><strong>Auto</strong><br/>Leggera solo su Android TV / Fire TV</button>
@@ -482,7 +490,16 @@ function selectTouchChoice(style){
   renderTouchPreview(selectedTouchStyle);
 }
 
-var selectedPerf = "auto", selectedAyu = "fast";
+var selectedPerf = "auto", selectedAyu = "fast", selectedEngine = "auto";
+function selectEngineChoice(v){
+  selectedEngine = v || "auto";
+  document.querySelectorAll("#engineChoices .pill-choice").forEach(function(b){
+    b.classList.toggle("selected", b.getAttribute("data-engine") === selectedEngine);
+  });
+}
+document.querySelectorAll("#engineChoices .pill-choice").forEach(function(b){
+  b.onclick = function(){ selectEngineChoice(b.getAttribute("data-engine")); };
+});
 function selectPerfChoice(v){
   selectedPerf = v || "auto";
   document.querySelectorAll("#perfChoices .pill-choice").forEach(function(b){
@@ -510,6 +527,7 @@ function loadSettingsUi(){
     document.getElementById("optToken").placeholder = s.hasToken ? "•••••• token salvato" : "ghp_… / github_pat_…";
     selectTouchChoice(s.touchStyle || "classic");
     selectPerfChoice(s.perfMode);
+    selectEngineChoice(s.engine);
     selectAyuChoice(s.ayuEngine);
     document.getElementById("cacheInfo").textContent = "Cache ROM/BIOS attuale: " + (s.cacheMb || "0.0") + " MB · Touch attivo: " + (s.touchStyle || "classic") +
       " · TV rilevata: " + (s.isTv ? "sì" : "no") + " · Modalità leggera: " + (s.lowPerf ? "attiva" : "spenta");
@@ -532,6 +550,7 @@ document.getElementById("saveOptBtn").onclick = function(){
              "&touchStyle=" + encodeURIComponent(selectedTouchStyle) +
              "&githubToken=" + encodeURIComponent(document.getElementById("optToken").value) +
              "&perfMode=" + encodeURIComponent(selectedPerf) +
+             "&engine=" + encodeURIComponent(selectedEngine) +
              "&ayuEngine=" + encodeURIComponent(selectedAyu);
   fetch("/api/settings", { method: "POST", body: body }).then(function(){
     location.reload();

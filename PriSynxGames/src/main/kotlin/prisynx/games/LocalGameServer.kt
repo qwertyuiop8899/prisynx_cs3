@@ -432,6 +432,7 @@ object LocalGameServer {
                 params["biosUrl"]?.let { GamesSettings.biosUrl = it }
                 params["touchStyle"]?.let { GamesSettings.touchStyle = it }
                 params["perfMode"]?.let { GamesSettings.perfMode = it }
+                params["engine"]?.let { GamesSettings.engineMode = it }
                 params["ayuEngine"]?.let { GamesSettings.ayuFastEngine = it != "original" }
                 params["githubToken"]?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     GamesSettings.githubToken = if (it == "-") "" else it
@@ -458,6 +459,8 @@ object LocalGameServer {
             append("\"touchStyle\":\"").append(jsonEsc(GamesSettings.touchStyle)).append("\",")
             append("\"hasToken\":").append(GamesSettings.githubToken.isNotBlank()).append(',')
             append("\"perfMode\":\"").append(GamesSettings.perfMode).append("\",")
+            append("\"engine\":\"").append(GamesSettings.engineMode).append("\",")
+            append("\"nativeAbi\":\"").append(NativeEngine.abi() ?: "").append("\",")
             append("\"lowPerf\":").append(GamesSettings.lowPerf).append(',')
             append("\"isTv\":").append(GamesSettings.isTvDevice).append(',')
             append("\"ayuEngine\":\"").append(if (GamesSettings.ayuFastEngine) "fast" else "original").append("\",")
@@ -509,6 +512,9 @@ object LocalGameServer {
             }
         }
     }
+
+    /** Downloads (or reuses the cached copy of) a ROM; blocking. */
+    fun fetchRom(url: String): File? = fetchCached(url, GamesSettings.romCacheDir())
 
     private fun fetchCached(url: String, dir: File, fixedName: String? = null): File? {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
