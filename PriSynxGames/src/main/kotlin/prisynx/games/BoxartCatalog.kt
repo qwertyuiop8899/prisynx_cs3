@@ -122,6 +122,7 @@ object BoxartCatalog {
             "Game Boy" -> "Nintendo_-_Game_Boy"
             "Game Boy Color" -> "Nintendo_-_Game_Boy_Color"
             "Game Boy Advance" -> "Nintendo_-_Game_Boy_Advance"
+            "Nintendo 64" -> "Nintendo_-_Nintendo_64"
             "Neo Geo" -> "SNK_-_Neo_Geo"
             "Arcade MAME" -> "MAME"
             else -> return emptyList()

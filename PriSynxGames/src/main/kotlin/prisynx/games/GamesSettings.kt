@@ -25,6 +25,7 @@ object GamesSettings {
     private var memBiosUrl: String = DEFAULT_NEOGEO_BIOS
     @Volatile
     private var memTouchStyle: String? = null
+    private var memGithubToken: String = ""
 
     @Volatile
     var appContext: Context? = null
@@ -91,6 +92,24 @@ object GamesSettings {
         set(value) {
             touchStyle = if (value) TOUCH_CLASSIC else TOUCH_OFF
         }
+
+    var githubToken: String
+        get() = prefs?.getString("github_token", memGithubToken)?.trim() ?: memGithubToken
+        set(value) {
+            memGithubToken = value.trim()
+            prefs?.edit()?.putString("github_token", memGithubToken)?.apply()
+        }
+
+    /** Authorization header for GitHub hosts (needed when the ROM repo is private). */
+    fun githubAuthHeaders(url: String? = null): Map<String, String> {
+        val token = githubToken
+        if (token.isBlank()) return emptyMap()
+        if (url != null) {
+            val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+            if (host != "api.github.com" && host != "raw.githubusercontent.com" && host != "github.com") return emptyMap()
+        }
+        return mapOf("Authorization" to "token $token")
+    }
 
     fun resetDefaults() {
         val defaultTouch = if (isTvDevice) TOUCH_OFF else TOUCH_CLASSIC

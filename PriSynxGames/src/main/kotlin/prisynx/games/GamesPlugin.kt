@@ -58,6 +58,16 @@ class GamesPlugin : Plugin() {
             isSingleLine = true
         }
 
+        val tokenLabel = TextView(ctx).apply {
+            text = "\nToken GitHub (solo per repo privato, vuoto = mantieni, \"-\" = rimuovi):"
+            textSize = 13f
+        }
+        val tokenInput = EditText(ctx).apply {
+            hint = if (GamesSettings.githubToken.isNotBlank()) "•••••• token salvato" else "ghp_… / github_pat_…"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+
         val touchLabel = TextView(ctx).apply {
             text = "\nStile Comandi Touch:"
             textSize = 13f
@@ -87,6 +97,8 @@ class GamesPlugin : Plugin() {
         root.addView(serverInput)
         root.addView(biosLabel)
         root.addView(biosInput)
+        root.addView(tokenLabel)
+        root.addView(tokenInput)
         root.addView(touchLabel)
         root.addView(radioGroup)
 
@@ -96,6 +108,9 @@ class GamesPlugin : Plugin() {
             .setPositiveButton("Salva") { _, _ ->
                 GamesSettings.serverUrl = serverInput.text?.toString().orEmpty()
                 GamesSettings.biosUrl = biosInput.text?.toString().orEmpty()
+                tokenInput.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    GamesSettings.githubToken = if (it == "-") "" else it
+                }
                 GamesSettings.touchStyle = idToStyle[radioGroup.checkedRadioButtonId] ?: GamesSettings.TOUCH_CLASSIC
                 LocalGameServer.onReloadCatalog?.invoke()
                 Toast.makeText(ctx, "Impostazioni salvate", Toast.LENGTH_SHORT).show()

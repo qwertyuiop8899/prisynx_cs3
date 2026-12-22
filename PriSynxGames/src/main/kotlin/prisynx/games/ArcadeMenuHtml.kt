@@ -245,6 +245,10 @@ object ArcadeMenuHtml {
       <input id="optBios" type="url" />
     </div>
     <div class="field">
+      <label for="optToken">Token GitHub (solo per repo privato · vuoto = mantieni · "-" = rimuovi)</label>
+      <input id="optToken" type="password" autocomplete="off" />
+    </div>
+    <div class="field">
       <label>Stile Comandi Touch</label>
       <div class="touch-grid" id="touchChoices">
         <button class="pill-choice" data-style="off"><strong>OFF · TV / Gamepad</strong><br/>Nessun tasto su schermo</button>
@@ -386,9 +390,10 @@ var PLATFORM_COLORS = {
   "Mega Drive": ["#0284c7", "#f0f9ff"],
   "Game Boy": ["#16a34a", "#f0fdf4"],
   "Game Boy Color": ["#0d9488", "#f0fdfa"],
-  "Game Boy Advance": ["#4f46e5", "#eef2ff"]
+  "Game Boy Advance": ["#4f46e5", "#eef2ff"],
+  "Nintendo 64": ["#059669", "#ecfdf5"]
 };
-var ORDER = ["Giochi HTML5", "cloudstream-games", "Arcade MAME", "Neo Geo", "SNES", "NES", "Mega Drive", "Game Boy", "Game Boy Color", "Game Boy Advance"];
+var ORDER = ["Giochi HTML5", "cloudstream-games", "Arcade MAME", "Neo Geo", "SNES", "Nintendo 64", "NES", "Mega Drive", "Game Boy", "Game Boy Color", "Game Boy Advance"];
 
 var allGames = [];
 var activeTab = "Tutte";
@@ -458,6 +463,8 @@ function loadSettingsUi(){
   fetch("/api/settings").then(function(r){ return r.json(); }).then(function(s){
     document.getElementById("optRepo").value = s.serverUrl || s.defaultSource || "";
     document.getElementById("optBios").value = s.biosUrl || s.defaultBios || "";
+    document.getElementById("optToken").value = "";
+    document.getElementById("optToken").placeholder = s.hasToken ? "•••••• token salvato" : "ghp_… / github_pat_…";
     selectTouchChoice(s.touchStyle || "classic");
     document.getElementById("cacheInfo").textContent = "Cache ROM/BIOS attuale: " + (s.cacheMb || "0.0") + " MB · Touch attivo: " + (s.touchStyle || "classic");
   }).catch(function(){});
@@ -476,7 +483,8 @@ document.getElementById("closeOptBtn").onclick = function(){
 document.getElementById("saveOptBtn").onclick = function(){
   var body = "serverUrl=" + encodeURIComponent(document.getElementById("optRepo").value) +
              "&biosUrl=" + encodeURIComponent(document.getElementById("optBios").value) +
-             "&touchStyle=" + encodeURIComponent(selectedTouchStyle);
+             "&touchStyle=" + encodeURIComponent(selectedTouchStyle) +
+             "&githubToken=" + encodeURIComponent(document.getElementById("optToken").value);
   fetch("/api/settings", { method: "POST", body: body }).then(function(){
     document.getElementById("optModal").classList.remove("open");
     loadGames(true);

@@ -117,6 +117,7 @@ class GamesProvider : MainAPI() {
             "Arcade MAME",
             "Neo Geo",
             "SNES",
+            "Nintendo 64",
             "NES",
             "Mega Drive",
             "Game Boy",
@@ -125,13 +126,17 @@ class GamesProvider : MainAPI() {
         )
         private val ROM_EXTS = setOf(
             "zip", "7z", "nes", "fds", "unf", "smc", "sfc", "fig",
-            "gb", "gbc", "gba", "md", "gen", "bin", "smd"
+            "gb", "gbc", "gba", "md", "gen", "bin", "smd",
+            "z64", "n64", "v64"
         )
         private val GITHUB_RE = Regex(
             """^(?:https?://(?:www\.)?github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/tree/([^/?#]+))?/?$""",
             RegexOption.IGNORE_CASE
         )
         private val FOLDER_MAP = listOf(
+            "n64" to ("Nintendo 64" to "n64"),
+            "nintendo 64" to ("Nintendo 64" to "n64"),
+            "nintendo64" to ("Nintendo 64" to "n64"),
             "neogeo" to ("Neo Geo" to "arcade"),
             "neo geo" to ("Neo Geo" to "arcade"),
             "neo-geo" to ("Neo Geo" to "arcade"),
@@ -235,7 +240,7 @@ class GamesProvider : MainAPI() {
         val headers = mapOf(
             "Accept" to "application/vnd.github+json",
             "User-Agent" to "PriSynxGames/5.0"
-        )
+        ) + GamesSettings.githubAuthHeaders()
         val entries: List<String> = run {
             val apiEntries = try {
                 val resp = app.get(apiUrl, headers = headers)
@@ -425,6 +430,7 @@ class GamesProvider : MainAPI() {
         val stemLower = stem.lowercase()
         if (ext in setOf("sfc", "smc") || stemLower.contains("donkey kong country")) return "SNES" to "snes"
         if (ext in setOf("nes", "fds")) return "NES" to "nes"
+        if (ext in setOf("z64", "n64", "v64")) return "Nintendo 64" to "n64"
         if (ext in setOf("gb", "gbc")) return "Game Boy" to "gb"
         if (ext in setOf("md", "gen", "smd")) return "Mega Drive" to "segaMD"
 
@@ -475,6 +481,7 @@ class GamesProvider : MainAPI() {
         "Game Boy" -> "gb"
         "Game Boy Color" -> "gbc"
         "Game Boy Advance" -> "gba"
+        "Nintendo 64" -> "n64"
         else -> platform.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "retro" }
     }
 

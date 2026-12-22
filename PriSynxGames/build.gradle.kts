@@ -1,7 +1,7 @@
-version = 7
+version = 8
 
 cloudstream {
-    description = "PriSynx Games: retro emulazione personale in WebView (NES, SNES, GB, Mega Drive, Neo Geo, Arcade MAME) + categoria cloudstream-games (Ayu CloudStream Games) da repo GitHub (stremiomod/rm) o catalog.json, con salvataggi persistenti e gamepad TV."
+    description = "PriSynx Games: retro emulazione personale in WebView (NES, SNES, N64, GB, Mega Drive, Neo Geo, Arcade MAME) + categoria cloudstream-games (Ayu CloudStream Games) da repo GitHub pubblico o privato (stremiomod/rm) o catalog.json, con salvataggi persistenti e gamepad TV."
     authors = listOf("PriSynx")
     status = 1
     tvTypes = listOf("Others")

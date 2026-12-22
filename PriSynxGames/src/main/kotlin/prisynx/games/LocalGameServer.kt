@@ -396,6 +396,9 @@ object LocalGameServer {
                 params["serverUrl"]?.let { GamesSettings.serverUrl = it }
                 params["biosUrl"]?.let { GamesSettings.biosUrl = it }
                 params["touchStyle"]?.let { GamesSettings.touchStyle = it }
+                params["githubToken"]?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    GamesSettings.githubToken = if (it == "-") "" else it
+                }
             }
             onReloadCatalog?.invoke()
         }
@@ -412,6 +415,7 @@ object LocalGameServer {
             append("\"serverUrl\":\"").append(jsonEsc(GamesSettings.serverUrl)).append("\",")
             append("\"biosUrl\":\"").append(jsonEsc(GamesSettings.biosUrl)).append("\",")
             append("\"touchStyle\":\"").append(jsonEsc(GamesSettings.touchStyle)).append("\",")
+            append("\"hasToken\":").append(GamesSettings.githubToken.isNotBlank()).append(',')
             append("\"defaultSource\":\"").append(jsonEsc(GamesSettings.DEFAULT_SOURCE)).append("\",")
             append("\"defaultBios\":\"").append(jsonEsc(GamesSettings.DEFAULT_NEOGEO_BIOS)).append("\",")
             append("\"cacheMb\":\"").append("%.1f".format(mb)).append('"')
@@ -474,7 +478,9 @@ object LocalGameServer {
             val tmp = File(dir, "$name.part")
             tmp.delete()
             return try {
-                val req = Request.Builder().url(url).build()
+                val req = Request.Builder().url(url).apply {
+                    GamesSettings.githubAuthHeaders(url).forEach { (k, v) -> header(k, v) }
+                }.build()
                 http.newCall(req).execute().use { res ->
                     if (res.code !in 200..299) return null
                     tmp.outputStream().use { fos ->
@@ -747,7 +753,9 @@ object LocalGameServer {
         if (biosUrl.isNotBlank()) activeBiosUrl = biosUrl
         val localBios = if (biosUrl.isNotBlank()) "/neogeo.zip" else ""
         val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val vgSettingJs = if (touchStyle == GamesSettings.TOUCH_OFF) "undefined" else customGamepadJson(core, touchStyle)
+        // N64 uses EmulatorJS' built-in layout (analog stick, C-buttons, Z).
+        val vgSettingJs = if (touchStyle == GamesSettings.TOUCH_OFF || core.equals("n64", true)) "undefined"
+            else customGamepadJson(core, touchStyle)
         val vgOpt = if (touchStyle == GamesSettings.TOUCH_OFF) "disabled" else "enabled"
         val defaultOptsJs =
             """{"virtual-gamepad":"$vgOpt","mame2003-plus_skip_disclaimer":"enabled","mame2003-plus_skip_warnings":"enabled"}"""
@@ -852,6 +860,7 @@ object LocalGameServer {
         "megadrive", "mega-drive" -> PosterTheme("#0c4a6e", "#04111a", "#38bdf8", "MEGA", "DRIVE", "SEGA 16-BIT")
         "gb", "game-boy" -> PosterTheme("#14532d", "#05140b", "#4ade80", "GAME BOY", "DOT MATRIX", "CLASSIC")
         "gbc", "game-boy-color" -> PosterTheme("#115e59", "#041514", "#2dd4bf", "GAME BOY", "COLOR", "HANDHELD")
+        "n64", "nintendo-64" -> PosterTheme("#065f46", "#03140f", "#34d399", "N64", "64-BIT", "NINTENDO")
         "gba", "game-boy-advance" -> PosterTheme("#3730a3", "#0b0924", "#818cf8", "GBA", "32-BIT", "ADVANCE")
         else -> PosterTheme("#1f2937", "#090c12", "#a78bfa", "RETRO", "GAME", "PRISYNX")
     }
