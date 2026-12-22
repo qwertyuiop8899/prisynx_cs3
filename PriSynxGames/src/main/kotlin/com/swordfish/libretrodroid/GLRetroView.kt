@@ -55,6 +55,13 @@ class GLRetroView(
     @Volatile private var isAborted = false
     @Volatile private var isCreated = false
     @Volatile private var glThread: Thread? = null
+    @Volatile var isPaused = false
+        private set
+
+    /** Main thread: emulation is running for the first time. */
+    var onReady: (() -> Unit)? = null
+    /** Main thread: input received from a physical gamepad / joystick. */
+    var onGamepadInput: (() -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -105,6 +112,42 @@ class GLRetroView(
             isCreated = false
         }
         return sram?.takeIf { it.isNotEmpty() }
+    }
+
+    fun isRunning() = isGameLoaded && isEmulationReady && !isAborted
+
+    fun saveState(): ByteArray? {
+        if (!isGameLoaded || isAborted) return null
+        return runCatching { runOnEmulationThread { LibretroDroid.serializeState() } }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun loadState(state: ByteArray): Boolean {
+        if (!isGameLoaded || isAborted) return false
+        return runCatching { runOnEmulationThread { LibretroDroid.unserializeState(state) } }.getOrNull() == true
+    }
+
+    /** Freezes emulation and audio, keeping the last frame on screen. */
+    fun pauseEmulation() {
+        if (isPaused || !isEmulationReady) return
+        isPaused = true
+        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        queueEvent { catchExceptions { LibretroDroid.pause() } }
+    }
+
+    fun resumeEmulation() {
+        if (!isPaused) return
+        isPaused = false
+        queueEvent { catchExceptions { LibretroDroid.resume() } }
+        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+    }
+
+    fun setFastForward(enabled: Boolean) {
+        queueEvent { catchExceptions { LibretroDroid.setFrameSpeed(if (enabled) 2 else 1) } }
+    }
+
+    /** Portrait with on-screen controls: draw the game at the top. */
+    fun setAlignTop(top: Boolean) {
+        queueEvent { catchExceptions { LibretroDroid.setViewportAlignment(if (top) 1 else 0) } }
     }
 
     fun reset() {
@@ -167,6 +210,7 @@ class GLRetroView(
             event.action == MotionEvent.ACTION_MOVE
         ) {
             val port = portOf(event)
+            onGamepadInput?.invoke()
             sendMotionEvent(
                 LibretroDroid.MOTION_SOURCE_DPAD,
                 event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), port
@@ -186,7 +230,7 @@ class GLRetroView(
 
     private inner class Renderer : GLSurfaceView.Renderer {
         override fun onDrawFrame(gl: GL10) = catchExceptions {
-            if (isEmulationReady) LibretroDroid.step(this@GLRetroView)
+            if (isEmulationReady && !isPaused) LibretroDroid.step(this@GLRetroView)
         }
 
         override fun onSurfaceChanged(gl: GL10, width: Int, height: Int) = catchExceptions {
@@ -216,6 +260,7 @@ class GLRetroView(
                 LibretroDroid.resume()
                 onResume()
                 isEmulationReady = true
+                onReady?.invoke()
             }
         }
     }

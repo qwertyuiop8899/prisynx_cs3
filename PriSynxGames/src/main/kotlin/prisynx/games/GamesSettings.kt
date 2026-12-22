@@ -129,7 +129,7 @@ object GamesSettings {
             else -> isTvDevice
         }
 
-    /** Emulation engine: auto = native libretro on TV, EmulatorJS (WebView) elsewhere. */
+    /** Emulation engine: auto = native libretro wherever supported, EmulatorJS (WebView) as fallback. */
     var engineMode: String
         get() = prefs?.getString("engine_mode", ENGINE_AUTO)?.takeIf { it in VALID_ENGINES } ?: ENGINE_AUTO
         set(value) {
@@ -150,6 +150,15 @@ object GamesSettings {
             memAyuFast = value
             prefs?.edit()?.putBoolean("ayu_fast", value)?.apply()
         }
+
+    fun getPref(key: String): String? = prefs?.getString(key, null)
+
+    fun putPref(key: String, value: String?) {
+        prefs?.edit()?.apply { if (value == null) remove(key) else putString(key, value) }?.apply()
+    }
+
+    val hasTouchscreen: Boolean
+        get() = appContext?.packageManager?.hasSystemFeature("android.hardware.touchscreen") == true
 
     /** Authorization header for GitHub hosts (needed when the ROM repo is private). */
     fun githubAuthHeaders(url: String? = null): Map<String, String> {

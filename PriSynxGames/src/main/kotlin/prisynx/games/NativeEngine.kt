@@ -1,21 +1,11 @@
 package prisynx.games
 
 import android.app.Activity
-import android.app.Dialog
-import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.FrameLayout
 import android.widget.Toast
-import com.swordfish.libretrodroid.GLRetroView
-import com.swordfish.libretrodroid.GLRetroViewData
-import com.swordfish.libretrodroid.LibretroDroid
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -96,7 +86,7 @@ object NativeEngine {
         return when (GamesSettings.engineMode) {
             GamesSettings.ENGINE_NATIVE -> true
             GamesSettings.ENGINE_WEB -> false
-            else -> GamesSettings.isTvDevice
+            else -> true
         }
     }
 
@@ -288,94 +278,11 @@ object NativeEngine {
             toast(activity, "ROM non pronta (${lastError}). Uso l'emulatore web.", true)
             return false
         }
-        val saveFile = File(savesDir(), game.id.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(120) + ".srm")
-        main.post { showDialog(activity, game, coreFile, rom, saveFile) }
+        main.post {
+            runCatching { NativeSession(activity, game, core, coreFile, rom, systemDir(), savesDir()).show() }
+                .onFailure { toast(activity, "Motore nativo: ${it.message}", true) }
+        }
         return true
-    }
-
-    private fun showDialog(activity: Activity, game: GameItem, coreFile: File, rom: File, saveFile: File) {
-        if (activity.isFinishing) return
-        val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val data = GLRetroViewData().apply {
-            coreFilePath = coreFile.absolutePath
-            gameFilePath = rom.absolutePath
-            systemDirectory = systemDir().absolutePath
-            savesDirectory = savesDir().absolutePath
-            saveRAMState = runCatching { saveFile.takeIf { it.exists() && it.length() > 0 }?.readBytes() }.getOrNull()
-            preferLowLatencyAudio = true
-        }
-        var failed = false
-        val view = GLRetroView(activity, data) { code, msg ->
-            failed = true
-            val reason = when (code) {
-                LibretroDroid.ERROR_LOAD_LIBRARY -> "core non caricato"
-                LibretroDroid.ERROR_LOAD_GAME -> "ROM non caricata"
-                LibretroDroid.ERROR_GL_NOT_COMPATIBLE -> "OpenGL non compatibile"
-                else -> msg ?: "errore $code"
-            }
-            toast(activity, "Motore nativo: $reason", true)
-            runCatching { dialog.dismiss() }
-        }
-        view.create()
-
-        val root = FrameLayout(activity).apply {
-            setBackgroundColor(Color.BLACK)
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        dialog.setContentView(root)
-        dialog.window?.apply {
-            addFlags(
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_FULLSCREEN or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-            )
-            @Suppress("DEPRECATION")
-            decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
-        }
-
-        var lastBack = 0L
-        var selectDown = false
-        var startDown = false
-        dialog.setOnKeyListener { _, keyCode, event ->
-            when (keyCode) {
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_ESCAPE -> {
-                    if (event.action == KeyEvent.ACTION_UP) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastBack < 2500) {
-                            dialog.dismiss()
-                        } else {
-                            lastBack = now
-                            toast(activity, "Premi di nuovo Indietro per uscire (il salvataggio è automatico)")
-                        }
-                    }
-                    true
-                }
-                else -> {
-                    if (keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) selectDown = event.action == KeyEvent.ACTION_DOWN
-                    if (keyCode == KeyEvent.KEYCODE_BUTTON_START) startDown = event.action == KeyEvent.ACTION_DOWN
-                    if (selectDown && startDown && event.action == KeyEvent.ACTION_DOWN) {
-                        selectDown = false
-                        startDown = false
-                        toast(activity, "Select+Start: uscita")
-                        dialog.dismiss()
-                        true
-                    } else {
-                        view.handleKey(event)
-                    }
-                }
-            }
-        }
-        dialog.setOnShowListener { view.requestFocus() }
-        dialog.setOnDismissListener {
-            val sram = runCatching { view.stop() }.getOrNull()
-            if (sram != null && !failed) {
-                Thread { runCatching { saveFile.writeBytes(sram) } }.start()
-            }
-            runCatching { root.removeAllViews() }
-        }
-        dialog.show()
     }
 
     /** Game launched from the arcade menu (URL inside the local server), if it should run natively. */

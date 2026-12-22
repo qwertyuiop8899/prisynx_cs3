@@ -270,9 +270,9 @@ object ArcadeMenuHtml {
     <div class="field">
       <label>Motore di emulazione</label>
       <div class="touch-grid" id="engineChoices">
-        <button class="pill-choice" data-engine="auto"><strong>Auto</strong><br/>Nativo su TV, web su telefono</button>
+        <button class="pill-choice" data-engine="auto"><strong>Auto</strong><br/>Nativo veloce ovunque (comandi touch, menu, salvataggi), web se non supportato</button>
         <button class="pill-choice" data-engine="native"><strong>Nativo (veloce)</strong><br/>Core libretro come RetroArch · tutte le console</button>
-        <button class="pill-choice" data-engine="web"><strong>Web (EmulatorJS)</strong><br/>Comandi touch su schermo</button>
+        <button class="pill-choice" data-engine="web"><strong>Web (EmulatorJS)</strong><br/>Emulatore nel browser (più lento)</button>
       </div>
     </div>
     <div class="field">
