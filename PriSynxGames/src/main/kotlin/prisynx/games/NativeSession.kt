@@ -1,14 +1,18 @@
 package prisynx.games
 
 import android.app.Activity
+import android.app.Application
 import android.app.Dialog
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -20,6 +24,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
 import com.swordfish.libretrodroid.LibretroDroid
@@ -66,6 +72,22 @@ class NativeSession(
     private var editing = false
     private var busy = false
     private var exiting = false
+    private var lastBack = 0L
+    private var backCallback: Any? = null
+
+    private val lifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPaused(a: Activity) {
+            if (a === activity) onAppBackground()
+        }
+        override fun onActivityCreated(a: Activity, b: Bundle?) = Unit
+        override fun onActivityStarted(a: Activity) = Unit
+        override fun onActivityResumed(a: Activity) = Unit
+        override fun onActivityStopped(a: Activity) = Unit
+        override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit
+        override fun onActivityDestroyed(a: Activity) {
+            if (a === activity) runCatching { dialog.dismiss() }
+        }
+    }
     private var fastForward = false
     private var slot = (GamesSettings.getPref("native_slot")?.toIntOrNull() ?: 1).coerceIn(1, 3)
     private var prevOrientation: Int? = null
@@ -161,7 +183,16 @@ class NativeSession(
             prevOrientation = activity.requestedOrientation
             runCatching { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER }
         }
+        dialog.setCancelable(false)
         dialog.setOnKeyListener { _, keyCode, event -> onKey(keyCode, event) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                val cb = OnBackInvokedCallback { handleBack() }
+                dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+                backCallback = cb
+            }
+        }
+        runCatching { activity.application.registerActivityLifecycleCallbacks(lifecycle) }
         dialog.setOnShowListener { view.requestFocus() }
         dialog.setOnDismissListener { onDismiss() }
         dialog.show()
@@ -193,8 +224,12 @@ class NativeSession(
         val up = event.action == KeyEvent.ACTION_UP
         val down = event.action == KeyEvent.ACTION_DOWN
         if (exiting) return true
+        if (isBack(keyCode)) {
+            if (up) handleBack()
+            return true
+        }
         if (editing) {
-            if (isBack(keyCode) || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
                 if (up) finishEditing()
                 return true
             }
@@ -218,10 +253,6 @@ class NativeSession(
             }
             return false
         }
-        if (isBack(keyCode)) {
-            if (up) openMenu()
-            return true
-        }
         val src = event.source
         if ((src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -237,6 +268,37 @@ class NativeSession(
             return true
         }
         return view.handleKey(event)
+    }
+
+    /** Back key, back gesture (predictive back on Android 13+) and remote Back. */
+    private fun handleBack() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBack < 300) return
+        lastBack = now
+        when {
+            exiting -> Unit
+            editing -> finishEditing()
+            menuOpen -> menuBack()
+            !ready -> exit()
+            else -> openMenu()
+        }
+    }
+
+    /** Home / recents / screen off: pause, show the menu and save everything right away. */
+    private fun onAppBackground() {
+        if (exiting || !ready || failed) return
+        if (editing) finishEditing()
+        if (!menuOpen) {
+            pad?.releaseAll()
+            view.pauseEmulation()
+            startPrompt = false
+            buildPauseMenu()
+            showLayer()
+        }
+        Thread {
+            view.saveState()?.let { writeAtomic(autoFile, it) }
+            view.saveSram()?.let { writeAtomic(sramFile, it) }
+        }.start()
     }
 
     // ---------------------------------------------------------------- menu
@@ -463,6 +525,7 @@ class NativeSession(
         if (exiting) return
         Thread {
             view.saveState()?.let { writeAtomic(autoFile, it) }
+            view.saveSram()?.let { writeAtomic(sramFile, it) }
         }.start()
     }
 
@@ -633,6 +696,12 @@ class NativeSession(
 
     private fun onDismiss() {
         exiting = true
+        runCatching { activity.application.unregisterActivityLifecycleCallbacks(lifecycle) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            (backCallback as? OnBackInvokedCallback)?.let { cb ->
+                runCatching { dialog.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
+            }
+        }
         pad?.releaseAll()
         prevOrientation?.let { runCatching { activity.requestedOrientation = it } }
         runCatching { root.removeAllViews() }

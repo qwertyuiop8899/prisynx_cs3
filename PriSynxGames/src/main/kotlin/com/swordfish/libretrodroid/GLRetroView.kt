@@ -141,6 +141,11 @@ class GLRetroView(
         return runCatching { runOnEmulationThread(8000) { if (isCreated) LibretroDroid.serializeState() else null } }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
+    fun saveSram(): ByteArray? {
+        if (!isGameLoaded || isAborted) return null
+        return runCatching { runOnEmulationThread(5000) { if (isCreated) LibretroDroid.serializeSRAM() else null } }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
     fun loadState(state: ByteArray): Boolean {
         if (!isGameLoaded || isAborted) return false
         return runCatching { runOnEmulationThread(8000) { isCreated && LibretroDroid.unserializeState(state) } }.getOrNull() == true
