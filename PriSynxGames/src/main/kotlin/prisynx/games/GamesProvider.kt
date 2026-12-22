@@ -129,6 +129,7 @@ class GamesProvider : MainAPI() {
             "gb", "gbc", "gba", "md", "gen", "bin", "smd",
             "z64", "n64", "v64"
         )
+        private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
         private val GITHUB_RE = Regex(
             """^(?:https?://(?:www\.)?github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/tree/([^/?#]+))?/?$""",
             RegexOption.IGNORE_CASE
@@ -269,6 +270,17 @@ class GamesProvider : MainAPI() {
             }
         }
 
+        // Custom covers: an image with the same name as the ROM, in the same folder
+        // or in a "covers" subfolder (e.g. n64/Super Mario 64.png, n64/covers/Super Mario 64.jpg).
+        val customCovers = HashMap<String, String>()
+        for (p in entries) {
+            val fileName = p.substringAfterLast('/')
+            if (fileName.substringAfterLast('.', "").lowercase() !in IMAGE_EXTS) continue
+            var dir = p.substringBeforeLast('/', "")
+            if (dir.substringAfterLast('/').equals("covers", ignoreCase = true)) dir = dir.substringBeforeLast('/', "")
+            customCovers.putIfAbsent(coverKey(dir, fileName.substringBeforeLast('.')), "$rawBase/${encodeRelPath(p)}")
+        }
+
         val items = mutableListOf<GameItem>()
         for (relPath in entries) {
             val fileName = relPath.substringAfterLast('/')
@@ -281,7 +293,8 @@ class GamesProvider : MainAPI() {
             val (platform, core) = classify(folder, stem, ext)
             val romUrl = "$rawBase/${encodeRelPath(relPath)}"
             val biosUrl = if (platform == "Neo Geo" || core == "arcade") neogeoBiosUrl else null
-            val posterUrl = BoxartCatalog.findVerifiedUrl(relPath, stem)
+            val posterUrl = customCovers[coverKey(relPath.substringBeforeLast('/', ""), stem)]
+                ?: BoxartCatalog.findVerifiedUrl(relPath, stem)
             val id = sha1(relPath).take(12)
             items.add(
                 GameItem(
@@ -451,6 +464,8 @@ class GamesProvider : MainAPI() {
         }
         return result
     }
+
+    private fun coverKey(dir: String, stem: String): String = dir.lowercase() + "|" + stem.trim().lowercase()
 
     private fun prettyTitle(stem: String): String =
         stem.replace(PARENS_RE, "").replace('_', ' ').trim().ifBlank { stem }
