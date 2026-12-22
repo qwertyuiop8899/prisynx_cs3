@@ -18,6 +18,11 @@ object GamesSettings {
 
     val VALID_TOUCH_STYLES = setOf(TOUCH_OFF, TOUCH_CLASSIC, TOUCH_COMPACT, TOUCH_NEON)
 
+    const val PERF_AUTO = "auto"
+    const val PERF_ON = "on"
+    const val PERF_OFF = "off"
+    val VALID_PERF_MODES = setOf(PERF_AUTO, PERF_ON, PERF_OFF)
+
     private var prefs: SharedPreferences? = null
     @Volatile
     private var memServerUrl: String = DEFAULT_SOURCE
@@ -26,6 +31,10 @@ object GamesSettings {
     @Volatile
     private var memTouchStyle: String? = null
     private var memGithubToken: String = ""
+    @Volatile
+    private var memPerfMode: String = PERF_AUTO
+    @Volatile
+    private var memAyuFast: Boolean = true
 
     @Volatile
     var appContext: Context? = null
@@ -45,7 +54,8 @@ object GamesSettings {
     private fun detectTv(ctx: Context): Boolean = runCatching {
         val uiMode = (ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType
         uiMode == Configuration.UI_MODE_TYPE_TELEVISION ||
-            ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
     }.getOrDefault(false)
 
     var serverUrl: String
@@ -100,6 +110,29 @@ object GamesSettings {
             prefs?.edit()?.putString("github_token", memGithubToken)?.apply()
         }
 
+    /** "auto" = lightweight mode on Android TV / Fire TV only. */
+    var perfMode: String
+        get() = prefs?.getString("perf_mode", memPerfMode)?.takeIf { it in VALID_PERF_MODES } ?: memPerfMode
+        set(value) {
+            memPerfMode = value.lowercase().trim().takeIf { it in VALID_PERF_MODES } ?: PERF_AUTO
+            prefs?.edit()?.putString("perf_mode", memPerfMode)?.apply()
+        }
+
+    val lowPerf: Boolean
+        get() = when (perfMode) {
+            PERF_ON -> true
+            PERF_OFF -> false
+            else -> isTvDevice
+        }
+
+    /** Run the cloudstream-games NES/GBA ROMs in EmulatorJS instead of Ayu's JS emulators. */
+    var ayuFastEngine: Boolean
+        get() = prefs?.getBoolean("ayu_fast", memAyuFast) ?: memAyuFast
+        set(value) {
+            memAyuFast = value
+            prefs?.edit()?.putBoolean("ayu_fast", value)?.apply()
+        }
+
     /** Authorization header for GitHub hosts (needed when the ROM repo is private). */
     fun githubAuthHeaders(url: String? = null): Map<String, String> {
         val token = githubToken
@@ -116,7 +149,11 @@ object GamesSettings {
         memServerUrl = DEFAULT_SOURCE
         memBiosUrl = DEFAULT_NEOGEO_BIOS
         memTouchStyle = defaultTouch
+        memPerfMode = PERF_AUTO
+        memAyuFast = true
         prefs?.edit()
+            ?.putString("perf_mode", PERF_AUTO)
+            ?.putBoolean("ayu_fast", true)
             ?.putString("server_url", DEFAULT_SOURCE)
             ?.putString("bios_url", DEFAULT_NEOGEO_BIOS)
             ?.putString("touch_style", defaultTouch)

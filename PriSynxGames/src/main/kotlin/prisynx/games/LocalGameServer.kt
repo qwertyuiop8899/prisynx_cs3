@@ -137,7 +137,7 @@ object LocalGameServer {
                 when {
                     path == "/menu.html" -> sendBytes(
                         out, 200, "text/html; charset=utf-8",
-                        ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8), headOnly = isHead
+                        menuHtml().toByteArray(Charsets.UTF_8), headOnly = isHead
                     )
                     path == "/api/games" -> {
                         if (query["refresh"] == "1") onReloadCatalog?.invoke()
@@ -150,11 +150,35 @@ object LocalGameServer {
                     path.startsWith("/ayu/") -> {
                         val id = path.removePrefix("/ayu/").trimEnd('/').trim()
                         val game = AyuGames.games.firstOrNull { it.id == id }
-                        val activity = com.lagradost.cloudstream3.CommonActivity.activity
-                        if (!isHead && game != null && activity != null) AyuGames.launch(activity, game)
-                        val html = "<!doctype html><meta charset=utf-8><body style=\"background:#09071a\">" +
-                            "<script>setTimeout(function(){history.length>1?history.back():location.replace('/menu.html')},300)</script>"
-                        sendBytes(out, if (game != null) 200 else 404, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
+                        val fastCore = game?.let { AyuGames.fastCore(it) }?.takeIf { GamesSettings.ayuFastEngine }
+                        val romFile = if (!isHead && game != null && fastCore != null) AyuGames.extractRom(game) else null
+                        if (game != null && fastCore != null && romFile != null) {
+                            val html = buildEmulatorHtml(
+                                id = game.id,
+                                core = fastCore,
+                                name = game.title,
+                                romUrl = "",
+                                biosUrl = "",
+                                touchStyle = GamesSettings.touchStyle,
+                                localRomPath = "/ayurom/${encPathSeg(romFile.name)}"
+                            )
+                            sendBytes(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
+                        } else {
+                            val activity = com.lagradost.cloudstream3.CommonActivity.activity
+                            if (!isHead && game != null && activity != null) AyuGames.launch(activity, game)
+                            val html = "<!doctype html><meta charset=utf-8><body style=\"background:#09071a\">" +
+                                "<script>setTimeout(function(){history.length>1?history.back():location.replace('/menu.html')},300)</script>"
+                            sendBytes(out, if (game != null) 200 else 404, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8), headOnly = isHead)
+                        }
+                    }
+                    path.startsWith("/ayurom/") -> {
+                        val name = java.net.URLDecoder.decode(path.removePrefix("/ayurom/"), "UTF-8")
+                        val file = File(AyuGames.romDir(), name)
+                        if (name.contains('/') || name.contains("..") || !file.isFile) {
+                            sendBytes(out, 404, "text/plain; charset=utf-8", "ROM not found".toByteArray(), headOnly = isHead)
+                        } else {
+                            sendFile(out, file, "application/octet-stream", headOnly = isHead)
+                        }
                     }
                     path == "/api/settings" -> handleSettingsApi(method, input, contentLength, out, isHead)
                     path == "/api/cache/clear" -> {
@@ -170,7 +194,7 @@ object LocalGameServer {
                         if (id == "builtin_menu") {
                             sendBytes(
                                 out, 200, "text/html; charset=utf-8",
-                                ArcadeMenuHtml.HTML.toByteArray(Charsets.UTF_8), headOnly = isHead
+                                menuHtml().toByteArray(Charsets.UTF_8), headOnly = isHead
                             )
                         } else if (game != null && !game.builtin.isNullOrBlank()) {
                             val html = BuiltinGamesHtml.byId(game.builtin)
@@ -396,6 +420,8 @@ object LocalGameServer {
                 params["serverUrl"]?.let { GamesSettings.serverUrl = it }
                 params["biosUrl"]?.let { GamesSettings.biosUrl = it }
                 params["touchStyle"]?.let { GamesSettings.touchStyle = it }
+                params["perfMode"]?.let { GamesSettings.perfMode = it }
+                params["ayuEngine"]?.let { GamesSettings.ayuFastEngine = it != "original" }
                 params["githubToken"]?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     GamesSettings.githubToken = if (it == "-") "" else it
                 }
@@ -408,6 +434,10 @@ object LocalGameServer {
         )
     }
 
+    private fun menuHtml(): String =
+        if (GamesSettings.lowPerf) ArcadeMenuHtml.HTML.replaceFirst("<body>", "<body class=\"lite\">")
+        else ArcadeMenuHtml.HTML
+
     private fun buildSettingsJson(): String {
         val mb = GamesSettings.cacheSizeBytes() / (1024.0 * 1024.0)
         return buildString {
@@ -416,6 +446,10 @@ object LocalGameServer {
             append("\"biosUrl\":\"").append(jsonEsc(GamesSettings.biosUrl)).append("\",")
             append("\"touchStyle\":\"").append(jsonEsc(GamesSettings.touchStyle)).append("\",")
             append("\"hasToken\":").append(GamesSettings.githubToken.isNotBlank()).append(',')
+            append("\"perfMode\":\"").append(GamesSettings.perfMode).append("\",")
+            append("\"lowPerf\":").append(GamesSettings.lowPerf).append(',')
+            append("\"isTv\":").append(GamesSettings.isTvDevice).append(',')
+            append("\"ayuEngine\":\"").append(if (GamesSettings.ayuFastEngine) "fast" else "original").append("\",")
             append("\"defaultSource\":\"").append(jsonEsc(GamesSettings.DEFAULT_SOURCE)).append("\",")
             append("\"defaultBios\":\"").append(jsonEsc(GamesSettings.DEFAULT_NEOGEO_BIOS)).append("\",")
             append("\"cacheMb\":\"").append("%.1f".format(mb)).append('"')
@@ -746,10 +780,12 @@ object LocalGameServer {
         name: String,
         romUrl: String,
         biosUrl: String,
-        touchStyle: String
+        touchStyle: String,
+        localRomPath: String? = null
     ): String {
         val romName = safeFileName(romUrl, "${id.ifBlank { "game" }}.zip")
-        val localRom = "/rom/${encPathSeg(romName)}?u=" + enc(romUrl)
+        val localRom = localRomPath ?: ("/rom/${encPathSeg(romName)}?u=" + enc(romUrl))
+        val lite = GamesSettings.lowPerf
         if (biosUrl.isNotBlank()) activeBiosUrl = biosUrl
         val localBios = if (biosUrl.isNotBlank()) "/neogeo.zip" else ""
         val safeId = id.replace(Regex("[^A-Za-z0-9_.-]"), "_")
@@ -757,8 +793,11 @@ object LocalGameServer {
         val vgSettingJs = if (touchStyle == GamesSettings.TOUCH_OFF || core.equals("n64", true)) "undefined"
             else customGamepadJson(core, touchStyle)
         val vgOpt = if (touchStyle == GamesSettings.TOUCH_OFF) "disabled" else "enabled"
+        // Lightweight mode (TV sticks): automatic frame skipping and low N64 internal resolution.
+        val liteOpts = if (!lite) "" else
+            ",\"fceumm_frameskip\":\"auto\",\"snes9x_frameskip\":\"auto\",\"mgba_frameskip\":\"auto\",\"genesis_plus_gx_frameskip\":\"auto\",\"mame2003-plus_frameskip\":\"auto\",\"fbneo-frameskip-type\":\"Auto\",\"mupen64plus-43screensize\":\"320x240\",\"mupen64plus-FrameDuping\":\"True\""
         val defaultOptsJs =
-            """{"virtual-gamepad":"$vgOpt","mame2003-plus_skip_disclaimer":"enabled","mame2003-plus_skip_warnings":"enabled"}"""
+            """{"virtual-gamepad":"$vgOpt","mame2003-plus_skip_disclaimer":"enabled","mame2003-plus_skip_warnings":"enabled"$liteOpts}"""
         return """
             <!DOCTYPE html>
             <html lang="it">
@@ -770,11 +809,13 @@ object LocalGameServer {
                 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
                 #game { width: 100%; height: 100%; }
                 ${touchStyleCss(touchStyle)}
+                ${if (lite) "#game canvas{image-rendering:pixelated}" else ""}
               </style>
             </head>
             <body>
               <div id="game"></div>
               <script>
+                ${if (lite) "try{Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1;},configurable:true});}catch(e){}" else ""}
                 window.EJS_player = "#game";
                 window.EJS_core = "${jsEsc(core)}";
                 window.EJS_gameName = "${jsEsc(name)}";

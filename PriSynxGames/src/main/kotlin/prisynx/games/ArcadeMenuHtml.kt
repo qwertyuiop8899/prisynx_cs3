@@ -154,6 +154,12 @@ object ArcadeMenuHtml {
     box-shadow: 0 20px 60px rgba(0,0,0,0.75);
   }
   .modal h2 { margin: 0; font-size: 18px; color: var(--accent2); }
+  body.lite .topbar { backdrop-filter: none; background: #120f2c; }
+  body.lite *, body.lite *::before, body.lite *::after {
+    transition: none !important; animation: none !important;
+    box-shadow: none !important; text-shadow: none !important; filter: none !important;
+  }
+  body.lite .vignette { display: none; }
   .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
   .field input {
     width: 100%; background: #090717; color: #fff;
@@ -261,6 +267,21 @@ object ArcadeMenuHtml {
       <label>Anteprima Posizione &amp; Stile Comandi</label>
       <div class="pv-box" id="touchPreview"></div>
     </div>
+    <div class="field">
+      <label>Prestazioni (Modalità TV leggera)</label>
+      <div class="touch-grid" id="perfChoices">
+        <button class="pill-choice" data-perf="auto"><strong>Auto</strong><br/>Leggera solo su Android TV / Fire TV</button>
+        <button class="pill-choice" data-perf="on"><strong>Leggera</strong><br/>Menu statico, frameskip, risoluzione ridotta</button>
+        <button class="pill-choice" data-perf="off"><strong>Massima qualità</strong><br/>Effetti e risoluzione piena</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Motore cloudstream-games (NES / GBA)</label>
+      <div class="touch-grid" id="ayuChoices">
+        <button class="pill-choice" data-ayu="fast"><strong>Veloce · EmulatorJS</strong><br/>Core WASM, più gamepad</button>
+        <button class="pill-choice" data-ayu="original"><strong>Originale Ayu</strong><br/>Emulatore JavaScript del plugin</button>
+      </div>
+    </div>
     <div class="meta" id="cacheInfo"></div>
     <div class="modal-actions">
       <button class="btn warn" id="clearCacheBtn">Svuota Cache</button>
@@ -275,6 +296,7 @@ object ArcadeMenuHtml {
 // ── Animated Pac-Man Neon Maze Background ──
 (function(){
   var cv = document.getElementById("bg"), ctx = cv.getContext("2d");
+  var LITE = document.body.classList.contains("lite");
   var W = 0, H = 0, cols = 0, rows = 0, cell = 44;
   var pac = { x: 2, y: 1, dx: 1, dy: 0 };
   var ghosts = [
@@ -373,9 +395,9 @@ object ArcadeMenuHtml {
       ctx.arc(gx + r * 0.3 + gh.dx * 2, gy - r * 0.1 + gh.dy * 2, r * 0.11, 0, Math.PI * 2);
       ctx.fill();
     }
-    requestAnimationFrame(frame);
+    if (!LITE) requestAnimationFrame(frame);
   }
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", function(){ resize(); if (LITE) frame(); });
   resize();
   frame();
 })();
@@ -459,6 +481,26 @@ function selectTouchChoice(style){
   renderTouchPreview(selectedTouchStyle);
 }
 
+var selectedPerf = "auto", selectedAyu = "fast";
+function selectPerfChoice(v){
+  selectedPerf = v || "auto";
+  document.querySelectorAll("#perfChoices .pill-choice").forEach(function(b){
+    b.classList.toggle("selected", b.getAttribute("data-perf") === selectedPerf);
+  });
+}
+function selectAyuChoice(v){
+  selectedAyu = v || "fast";
+  document.querySelectorAll("#ayuChoices .pill-choice").forEach(function(b){
+    b.classList.toggle("selected", b.getAttribute("data-ayu") === selectedAyu);
+  });
+}
+document.querySelectorAll("#perfChoices .pill-choice").forEach(function(b){
+  b.onclick = function(){ selectPerfChoice(b.getAttribute("data-perf")); };
+});
+document.querySelectorAll("#ayuChoices .pill-choice").forEach(function(b){
+  b.onclick = function(){ selectAyuChoice(b.getAttribute("data-ayu")); };
+});
+
 function loadSettingsUi(){
   fetch("/api/settings").then(function(r){ return r.json(); }).then(function(s){
     document.getElementById("optRepo").value = s.serverUrl || s.defaultSource || "";
@@ -466,7 +508,10 @@ function loadSettingsUi(){
     document.getElementById("optToken").value = "";
     document.getElementById("optToken").placeholder = s.hasToken ? "•••••• token salvato" : "ghp_… / github_pat_…";
     selectTouchChoice(s.touchStyle || "classic");
-    document.getElementById("cacheInfo").textContent = "Cache ROM/BIOS attuale: " + (s.cacheMb || "0.0") + " MB · Touch attivo: " + (s.touchStyle || "classic");
+    selectPerfChoice(s.perfMode);
+    selectAyuChoice(s.ayuEngine);
+    document.getElementById("cacheInfo").textContent = "Cache ROM/BIOS attuale: " + (s.cacheMb || "0.0") + " MB · Touch attivo: " + (s.touchStyle || "classic") +
+      " · TV rilevata: " + (s.isTv ? "sì" : "no") + " · Modalità leggera: " + (s.lowPerf ? "attiva" : "spenta");
   }).catch(function(){});
 }
 
@@ -484,10 +529,11 @@ document.getElementById("saveOptBtn").onclick = function(){
   var body = "serverUrl=" + encodeURIComponent(document.getElementById("optRepo").value) +
              "&biosUrl=" + encodeURIComponent(document.getElementById("optBios").value) +
              "&touchStyle=" + encodeURIComponent(selectedTouchStyle) +
-             "&githubToken=" + encodeURIComponent(document.getElementById("optToken").value);
+             "&githubToken=" + encodeURIComponent(document.getElementById("optToken").value) +
+             "&perfMode=" + encodeURIComponent(selectedPerf) +
+             "&ayuEngine=" + encodeURIComponent(selectedAyu);
   fetch("/api/settings", { method: "POST", body: body }).then(function(){
-    document.getElementById("optModal").classList.remove("open");
-    loadGames(true);
+    location.reload();
   });
 };
 document.getElementById("resetOptBtn").onclick = function(){

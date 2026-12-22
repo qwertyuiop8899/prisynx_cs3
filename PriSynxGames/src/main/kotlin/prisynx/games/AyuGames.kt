@@ -115,6 +115,84 @@ object AyuGames {
 
     fun isAyu(game: GameItem): Boolean = game.core == CORE
 
+    private val NES_PLUGINS = setOf("SuperMario", "Castlevania", "Contra", "Zelda")
+    private val HTML_PLUGINS = setOf("FlappyBird", "Game2048")
+    private val VARIANT_FIELDS = mapOf(
+        "smb1" to "SMB1_B64", "lostlevels" to "LOST_LEVELS_B64", "smb2" to "SMB2_B64", "smb3" to "SMB3_B64"
+    )
+
+    private fun entryOf(game: GameItem): Entry? = ENTRIES.firstOrNull { ID_PREFIX + it.key == game.id }
+
+    /** EmulatorJS core able to run the ROM bundled in the Ayu plugin, or null for HTML-only games. */
+    fun fastCore(game: GameItem): String? {
+        val e = entryOf(game) ?: return null
+        return when (e.plugin) {
+            in HTML_PLUGINS -> null
+            in NES_PLUGINS -> "nes"
+            else -> "gba"
+        }
+    }
+
+    fun romDir(): File = File(cacheDir(), "roms").apply { mkdirs() }
+
+    /**
+     * Extracts the ROM embedded in the Ayu plugin (GBA: Payload zip, NES: Launcher base64 field)
+     * so it can run in EmulatorJS (faster WASM cores, multi-gamepad). Blocking; null on failure.
+     */
+    fun extractRom(game: GameItem): File? {
+        val e = entryOf(game) ?: return null
+        val core = fastCore(game) ?: return null
+        return try {
+            synchronized(locks.getOrPut(e.plugin) { Any() }) {
+                val version = remoteVersion(e.plugin)
+                val dir = romDir()
+                val out = File(dir, "${game.id}_v$version.$core")
+                if (out.length() > 0L) return out
+                val cl = classLoaderFor(e.plugin)
+                val bytes = if (core == "gba") gbaRom(cl, e) else nesRom(cl, e)
+                if (bytes == null || !isValidRom(bytes, core)) return null
+                dir.listFiles()?.filter { it.name.startsWith("${game.id}_v") }?.forEach { it.delete() }
+                val tmp = File(dir, "${out.name}.tmp")
+                tmp.writeBytes(bytes)
+                tmp.renameTo(out)
+                out
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun gbaRom(cl: ClassLoader, e: Entry): ByteArray? {
+        val cls = Class.forName("${e.pkg}.${e.plugin}Payload", true, cl)
+        val zip = cls.getMethod("getZIP_BYTES").invoke(cls.getField("INSTANCE").get(null)) as? ByteArray ?: return null
+        ZipInputStream(zip.inputStream()).use { z ->
+            while (true) {
+                val entry = z.nextEntry ?: break
+                if (entry.name.endsWith(".gba", ignoreCase = true)) return z.readBytes()
+            }
+        }
+        return null
+    }
+
+    private fun nesRom(cl: ClassLoader, e: Entry): ByteArray? {
+        val cls = Class.forName("${e.pkg}.${e.plugin}Launcher", true, cl)
+        val wanted = e.variant?.let { VARIANT_FIELDS[it] }
+        val field = cls.declaredFields.firstOrNull { f ->
+            java.lang.reflect.Modifier.isStatic(f.modifiers) && f.type == String::class.java &&
+                (if (wanted != null) f.name == wanted else f.name.endsWith("_ROM_B64"))
+        } ?: return null
+        field.isAccessible = true
+        val b64 = field.get(null) as? String ?: return null
+        return android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+    }
+
+    private fun isValidRom(b: ByteArray, core: String): Boolean = when (core) {
+        "nes" -> b.size > 16 && b[0] == 'N'.code.toByte() && b[1] == 'E'.code.toByte() &&
+            b[2] == 'S'.code.toByte() && b[3] == 0x1A.toByte()
+        "gba" -> b.size > 0xC0 && (b[0xB2].toInt() and 0xFF) == 0x96
+        else -> false
+    }
+
     private val loaders = ConcurrentHashMap<String, ClassLoader>()
     private val locks = ConcurrentHashMap<String, Any>()
     @Volatile

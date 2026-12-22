@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -51,6 +52,9 @@ object GameWebViewDialog {
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
             }
+            if (Build.VERSION.SDK_INT >= 26) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             root.addView(
                 webView,
                 FrameLayout.LayoutParams(
@@ -59,7 +63,9 @@ object GameWebViewDialog {
                 )
             )
             dialog.setContentView(root)
-            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            dialog.window?.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            )
             dialog.setOnShowListener {
                 webView.requestFocus()
             }
