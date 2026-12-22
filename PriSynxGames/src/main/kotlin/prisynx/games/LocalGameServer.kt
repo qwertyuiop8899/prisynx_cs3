@@ -516,6 +516,12 @@ object LocalGameServer {
     /** Downloads (or reuses the cached copy of) a ROM; blocking. */
     fun fetchRom(url: String): File? = fetchCached(url, GamesSettings.romCacheDir())
 
+    fun fetchBios(url: String): File? = fetchCached(
+        url,
+        GamesSettings.biosCacheDir(),
+        fixedName = url.substringBefore('?').substringAfterLast('/').ifBlank { "neogeo.zip" }
+    )
+
     private fun fetchCached(url: String, dir: File, fixedName: String? = null): File? {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
         val ext = url.substringBefore('?').substringAfterLast('.', "bin").take(8)

@@ -271,8 +271,8 @@ object ArcadeMenuHtml {
       <label>Motore di emulazione</label>
       <div class="touch-grid" id="engineChoices">
         <button class="pill-choice" data-engine="auto"><strong>Auto</strong><br/>Nativo su TV, web su telefono</button>
-        <button class="pill-choice" data-engine="native"><strong>Nativo (veloce)</strong><br/>Core libretro come RetroArch · NES SNES GB GBA Mega Drive</button>
-        <button class="pill-choice" data-engine="web"><strong>Web (EmulatorJS)</strong><br/>Tutte le console, comandi touch</button>
+        <button class="pill-choice" data-engine="native"><strong>Nativo (veloce)</strong><br/>Core libretro come RetroArch · tutte le console</button>
+        <button class="pill-choice" data-engine="web"><strong>Web (EmulatorJS)</strong><br/>Comandi touch su schermo</button>
       </div>
     </div>
     <div class="field">

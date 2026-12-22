@@ -1,4 +1,4 @@
-version = 12
+version = 13
 
 cloudstream {
     description = "PriSynx Games: retro emulazione personale (motore nativo libretro su TV, WebView altrove) (NES, SNES, N64, GB, Mega Drive, Neo Geo, Arcade MAME) + categoria cloudstream-games (Ayu CloudStream Games) da repo GitHub pubblico o privato (stremiomod/rm) o catalog.json, con salvataggi persistenti e gamepad TV."

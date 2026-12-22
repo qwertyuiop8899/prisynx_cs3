@@ -36,15 +36,26 @@ object NativeEngine {
         "snes" to "snes9x",
         "gb" to "gambatte",
         "gba" to "mgba",
-        "segaMD" to "genesis_plus_gx"
+        "segaMD" to "genesis_plus_gx",
+        "n64" to "mupen64plus_next_gles3",
+        "arcade" to "fbneo",
+        "mame2003_plus" to "mame2003_plus",
+        "fbalpha2012_cps1" to "fbalpha2012_cps1",
+        "fbalpha2012_cps2" to "fbalpha2012_cps2"
     )
+
+    /** Arcade cores load the zipped romset directly; the zip name must be the MAME short name. */
+    private val ARCADE_CORES = setOf("arcade", "mame2003_plus", "fbalpha2012_cps1", "fbalpha2012_cps2")
+
+    private val CORE_SIZE_MB = mapOf("fbneo" to 18, "mame2003_plus" to 11, "mupen64plus_next_gles3" to 2)
 
     private val ROM_EXTS = mapOf(
         "nes" to setOf("nes", "fds", "unf", "unif"),
         "snes" to setOf("sfc", "smc", "fig", "swc", "bs"),
         "gb" to setOf("gb", "gbc", "sgb"),
         "gba" to setOf("gba"),
-        "segaMD" to setOf("md", "gen", "smd", "bin", "sms", "gg", "sg")
+        "segaMD" to setOf("md", "gen", "smd", "bin", "sms", "gg", "sg"),
+        "n64" to setOf("z64", "n64", "v64")
     )
 
     private val http = OkHttpClient.Builder()
@@ -182,6 +193,7 @@ object NativeEngine {
             lastError = lastError ?: "ROM non scaricata"
             return null
         }
+        if (core in ARCADE_CORES) return prepareArcade(game, core, src)
         val isZip = runCatching { src.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code } }.getOrDefault(false)
         if (!isZip) return src
         val exts = ROM_EXTS[core].orEmpty()
@@ -209,6 +221,39 @@ object NativeEngine {
         return null
     }
 
+    private fun prepareArcade(game: GameItem, core: String, src: File): File? {
+        val dir = File(romDir(), "arcade").apply { mkdirs() }
+        val rawName = runCatching {
+            java.net.URLDecoder.decode(game.romUrl.substringBefore('?').substringAfterLast('/'), "UTF-8")
+        }.getOrDefault("").replace('/', '_')
+        val name = rawName.takeIf { it.endsWith(".zip", true) || it.endsWith(".7z", true) } ?: "${game.id}.zip"
+        val dest = File(dir, name)
+        try {
+            if (!dest.exists() || dest.length() != src.length()) src.copyTo(dest, overwrite = true)
+        } catch (e: Exception) {
+            lastError = "copia romset: ${e.message}"
+            return null
+        }
+        val biosUrl = game.biosUrl?.takeIf { it.isNotBlank() }
+            ?: GamesSettings.biosUrl.takeIf { core == "arcade" || core == "mame2003_plus" }
+        if (!biosUrl.isNullOrBlank()) {
+            val biosName = runCatching {
+                java.net.URLDecoder.decode(biosUrl.substringBefore('?').substringAfterLast('/'), "UTF-8")
+            }.getOrDefault("").takeIf { it.endsWith(".zip", true) } ?: "neogeo.zip"
+            val biosDest = File(dir, biosName)
+            if (!biosDest.exists() || biosDest.length() == 0L) {
+                LocalGameServer.fetchBios(biosUrl)?.let { runCatching { it.copyTo(biosDest, overwrite = true) } }
+            }
+            // FBNeo also looks in system/fbneo
+            runCatching {
+                val sys = File(systemDir(), "fbneo").apply { mkdirs() }
+                val f = File(sys, biosName)
+                if (biosDest.exists() && (!f.exists() || f.length() != biosDest.length())) biosDest.copyTo(f, overwrite = true)
+            }
+        }
+        return dest
+    }
+
     private fun toast(activity: Activity, msg: String, long: Boolean = false) = main.post {
         runCatching {
             Toast.makeText(activity, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
@@ -225,7 +270,10 @@ object NativeEngine {
         val core = nativeCoreFor(game) ?: return false
         val coreName = CORES[core] ?: return false
         val firstTime = !libLoaded || !File(abiDir(abi), "${coreName}_libretro_android.so").exists()
-        if (firstTime) toast(activity, "PriSynx Games: preparo il motore nativo ($coreName)…")
+        if (firstTime) {
+            val size = CORE_SIZE_MB[coreName]?.let { " · download $it MB, solo la prima volta" }.orEmpty()
+            toast(activity, "PriSynx Games: preparo il motore nativo ($coreName$size)…", size.isNotEmpty())
+        }
         if (!ensureLib(abi)) {
             toast(activity, "Motore nativo non disponibile (${lastError}). Uso l'emulatore web.", true)
             return false
