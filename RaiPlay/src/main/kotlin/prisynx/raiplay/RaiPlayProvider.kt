@@ -79,12 +79,13 @@ class RaiPlayProvider : MainAPI() {
         }
     }
 
-    private fun imageOf(node: JsonNode): String? {
+    private fun imageOf(node: JsonNode, landscape: Boolean = false): String? {
         val images = node.path("images")
-        for (key in listOf(
+        val keys = listOf(
             "portrait", "landscape", "landscape43", "portrait43", "square",
             "imgLarge", "imgMedium", "imgSmall"
-        )) {
+        )
+        for (key in if (landscape) listOf("landscape", "landscape43") + keys else keys) {
             val value = images.path(key).asText("").trim()
             if (value.isNotEmpty()) return absUrl(value)
         }
@@ -242,7 +243,8 @@ class RaiPlayProvider : MainAPI() {
             .ifBlank { card.path("titolo").asText("").trim() }
             .ifBlank { null } ?: return null
         val type = card.path("type").asText("")
-        val poster = imageOf(card)
+        // Home rows are declared with horizontal images.
+        val poster = imageOf(card, landscape = true)
 
         return when {
             type.contains("Diretta", true) ->
@@ -344,6 +346,11 @@ class RaiPlayProvider : MainAPI() {
                 posterUrl = imageOf(node)
                 plot = node.path("description").asText("").trim().ifBlank { null }
             }
+        }
+
+        // Single videos also carry program_info (their parent program): play them directly.
+        if (contentType != null && node.path("type").asText("").contains("Video Item", true)) {
+            return loadVideo(url, node, contentType)
         }
 
         if (node.has("program_info")) return loadProgram(url, node)
