@@ -56,8 +56,9 @@ fun mappingPaths(map: JsonNode?, key: String, prefix: String, limit: Int = 4): L
     return out.sortedByDescending { isItalianPath(it) }.take(limit)
 }
 
+// AnimeWorld paths end with ".<id>" ("/play/one-piece-ita.d5nahE"): a dot may follow "ita".
 fun isItalianPath(path: String): Boolean =
-    Regex("(?:^|[-_/])ita(?:[-_/]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)
+    Regex("(?:^|[-_/])ita(?:[-_/.]|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)
 
 fun mappingAbsoluteEpisode(map: JsonNode?, fallback: Int): Int =
     map?.path("kitsu")?.path("episode")?.asInt(0)?.takeIf { it > 0 } ?: fallback
