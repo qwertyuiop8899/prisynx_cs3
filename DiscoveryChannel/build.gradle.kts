@@ -2,7 +2,7 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
 }
 
-version = 1
+version = 2
 
 cloudstream {
     description = "Discovery Channel: Real Time, NOVE, DMAX, Food Network e HGTV, programmi e serie TV dei canali Discovery Italia."

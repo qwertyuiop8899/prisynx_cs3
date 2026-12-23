@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
@@ -48,9 +49,36 @@ class MediasetPlugin : Plugin() {
             text = "Mostra Clip e Servizi nei programmi (es. Le Iene)"
             isChecked = MediasetSettings.showClips
         }
+        val clipSteps = intArrayOf(100, 250, 500, 1000, 2000, 5000, 0)
+        fun clipLabel(v: Int): String = if (v <= 0) "TUTTE" else v.toString()
+        var maxClips = MediasetSettings.maxClips.let { if (it in clipSteps) it else 0 }
+        val sliderTitle = TextView(ctx).apply {
+            text = "Limite Clip e Servizi: " + clipLabel(maxClips) + "  (◀ ▶ per cambiare)"
+            setPadding(pad / 2, pad / 4, 0, 0)
+        }
+        val seekBar = SeekBar(ctx).apply {
+            max = clipSteps.lastIndex
+            progress = clipSteps.indexOf(maxClips)
+            isFocusable = true
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, pos: Int, fromUser: Boolean) {
+                    maxClips = clipSteps[pos.coerceIn(0, clipSteps.lastIndex)]
+                    sliderTitle.text = "Limite Clip e Servizi: " + clipLabel(maxClips) + "  (◀ ▶ per cambiare)"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        val sliderBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (MediasetSettings.unlimitedClips) View.VISIBLE else View.GONE
+            addView(sliderTitle)
+            addView(seekBar)
+        }
         val unlimitedClipsCheck = CheckBox(ctx).apply {
-            text = "Tutte le Clip e Servizi senza limite (OFF = ultime 100)"
+            text = "Più di 100 Clip e Servizi (OFF = ultime 100, ON = scegli il limite)"
             isChecked = MediasetSettings.unlimitedClips
+            setOnCheckedChangeListener { _, checked -> sliderBox.visibility = if (checked) View.VISIBLE else View.GONE }
         }
         val wittyCheck = CheckBox(ctx).apply {
             text = "Includi programmi WittyTV"
@@ -93,6 +121,7 @@ class MediasetPlugin : Plugin() {
         root.addView(liveCheck)
         root.addView(clipsCheck)
         root.addView(unlimitedClipsCheck)
+        root.addView(sliderBox)
         root.addView(wittyCheck)
         root.addView(proxyLabel)
         root.addView(proxyInput)
@@ -108,6 +137,7 @@ class MediasetPlugin : Plugin() {
                 MediasetSettings.showLive = liveCheck.isChecked
                 MediasetSettings.showClips = clipsCheck.isChecked
                 MediasetSettings.unlimitedClips = unlimitedClipsCheck.isChecked
+                MediasetSettings.maxClips = maxClips
                 MediasetSettings.showWitty = wittyCheck.isChecked
                 MediasetSettings.easyProxyUrl = proxyInput.text?.toString().orEmpty()
                 MediasetSettings.easyProxyPassword = passInput.text?.toString().orEmpty()

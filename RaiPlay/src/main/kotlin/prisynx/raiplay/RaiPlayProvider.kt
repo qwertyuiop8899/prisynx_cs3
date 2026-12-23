@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.SeasonData
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.newEpisode
@@ -24,6 +25,9 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.nicehttp.JsonAsString
 import com.lagradost.nicehttp.Requests
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 private const val BASE = "https://www.raiplay.it"
 private const val SEARCH_URL =
@@ -38,6 +42,20 @@ private const val WEB_UA =
 private const val PLAY_UA = "okhttp/4.12.0"
 
 private data class SetRef(val path: String, val name: String)
+
+/** A set of a programme page: the block ("Il Collegio 9", "Puntate") and the set ("Clip", "Stagione 2025-2026"). */
+private data class ProgramSet(val path: String, val block: String, val set: String)
+
+/** Seasons of a programme: clips first, then full episodes newest first, then other full videos. */
+private data class ProgramFeed(val episodes: List<Episode>, val seasons: List<SeasonData>)
+
+private const val MAX_PROGRAM_SETS = 80
+private const val CLIP_CAP = 200
+private val ORDINALS = listOf(
+    "prima", "seconda", "terza", "quarta", "quinta", "sesta", "settima", "ottava", "nona", "decima",
+    "undicesima", "dodicesima", "tredicesima", "quattordicesima", "quindicesima", "sedicesima",
+    "diciassettesima", "diciottesima", "diciannovesima", "ventesima"
+)
 
 class RaiPlayProvider : MainAPI() {
     override var mainUrl = BASE
@@ -57,7 +75,20 @@ class RaiPlayProvider : MainAPI() {
     )
 
     private val seasonRegex =
-        Regex("(?:stagione|st\\.?)\\s*(\\d{1,3})", RegexOption.IGNORE_CASE)
+        Regex("(?:stagione|st\\.?)\\s*(\\d{1,3})(?!\\d)", RegexOption.IGNORE_CASE)
+    private val kindWords =
+        Regex("\\b(?:puntate intere|puntate|puntata|episodi)\\b", RegexOption.IGNORE_CASE)
+    private val editionWords =
+        Regex("stagion|edizion|\\b(?:19|20)\\d{2}\\b|\\b\\d{1,2}$", RegexOption.IGNORE_CASE)
+    private val editionPart = Regex(
+        "\\b(?:stagione|edizione)\\s*[\\d/\\- ]*\\d|\\b(?:19|20)\\d{2}(?:\\s*[-/]\\s*(?:19|20)?\\d{2})?\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val dateInName = Regex("\\b(\\d{1,2})/(\\d{1,2})/(\\d{2,4})\\b")
+    private val ordinalInName =
+        Regex("\\b(" + ORDINALS.joinToString("|") + ")\\s+puntata\\b", RegexOption.IGNORE_CASE)
+    private val numberInName =
+        Regex("\\b(?:puntata|ep\\.?|episodio)\\s*(?:n\\.?\\s*)?(\\d{1,3})\\b", RegexOption.IGNORE_CASE)
     private val resolutionRegex = Regex("RESOLUTION=\\d+x(\\d+)")
 
     // ---------------------------------------------------------------- helpers
@@ -202,6 +233,162 @@ class RaiPlayProvider : MainAPI() {
             description = item.path("description").asText("").trim().ifBlank { null }
             runTime = runtimeOf(item)
         }
+    }
+
+    // ------------------------------------------------------------- programmes
+
+    private fun tidy(s: String): String =
+        s.replace(Regex("\\s+"), " ").trim(' ', '-', ':', '·', ',')
+
+    private fun withoutKind(s: String): String = tidy(s.replace(kindWords, " "))
+
+    /** Label of a set of full episodes ("Il Collegio 9", "Stagione 2025-2026"), null if it is not a season. */
+    private fun editionOf(ref: ProgramSet): String? {
+        val set = withoutKind(ref.set)
+        val block = withoutKind(ref.block)
+        return when {
+            set.isEmpty() -> block.ifEmpty { "Puntate" }
+            kindWords.containsMatchIn(ref.block) && block.isEmpty() && editionWords.containsMatchIn(set) -> set
+            kindWords.containsMatchIn(ref.set) && editionWords.containsMatchIn(set) -> set
+            // "Stagione 2018" inside "Stagione 2018", not "BellaMa' Remix 2025" nor "Inchieste Stagione 2016-2017".
+            tidy(ref.set.replace(editionPart, " ")).isEmpty() && editionWords.containsMatchIn(ref.block) -> set
+            else -> null
+        }
+    }
+
+    /** Name of a group of clips or extras, the same across editions ("Clip", "Clip · Inchieste"). */
+    private fun extraBase(ref: ProgramSet): String =
+        tidy(ref.set.replace(editionPart, " "))
+            .ifEmpty { tidy(ref.block.replace(editionPart, " ")) }
+            .ifEmpty { ref.set.ifBlank { ref.block }.ifBlank { "Extra" } }
+
+    private fun extraOf(ref: ProgramSet, forma: String): String {
+        val base = extraBase(ref)
+        val kind = when {
+            forma.equals("Clip", true) -> "Clip"
+            forma.equals("Extra", true) -> "Extra"
+            else -> return base
+        }
+        val generic = base.equals("Clip", true) || base.equals("Extra", true)
+        return if (generic || base.contains(kind, true)) base else "$kind · $base"
+    }
+
+    private fun programSets(node: JsonNode): List<ProgramSet> {
+        val out = mutableListOf<ProgramSet>()
+        val seen = mutableSetOf<String>()
+        for (block in node.path("blocks")) {
+            val blockName = block.path("name").asText("").trim()
+            for (set in block.path("sets")) {
+                val path = set.path("path_id").asText("").trim()
+                if (path.isNotEmpty() && seen.add(path)) {
+                    out.add(ProgramSet(path, blockName, set.path("name").asText("").trim()))
+                }
+            }
+        }
+        return out.take(MAX_PROGRAM_SETS)
+    }
+
+    /** Sortable airing key from the title: date (yyyyMMdd), episode number or "Terza puntata". */
+    private fun orderKey(item: JsonNode): Long? {
+        val text = item.path("name").asText("") + " " + item.path("subtitle").asText("")
+        dateInName.find(text)?.let { m ->
+            val day = m.groupValues[1].toInt()
+            val month = m.groupValues[2].toInt()
+            val year = m.groupValues[3].toInt().let { if (it < 100) it + 2000 else it }
+            if (day in 1..31 && month in 1..12) return year * 10_000L + month * 100L + day
+        }
+        item.path("episode").asText("").trim().toIntOrNull()?.takeIf { it > 0 }?.let { return it.toLong() }
+        ordinalInName.find(text)?.let { return (ORDINALS.indexOf(it.groupValues[1].lowercase()) + 1).toLong() }
+        return numberInName.find(text)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+
+    /** RaiPlay lists some sets oldest first and others newest first: turn them all newest first. */
+    private fun newestFirst(items: List<JsonNode>): List<JsonNode> {
+        val keys = items.mapNotNull { orderKey(it) }
+        if (keys.size < 2 || keys.size * 2 < items.size) return items
+        return if (keys.first() < keys.last()) items.reversed() else items
+    }
+
+    private suspend fun fetchSets(refs: List<ProgramSet>): Map<String, List<JsonNode>> = coroutineScope {
+        refs.chunked(6).flatMap { chunk ->
+            chunk.map { ref ->
+                async { ref.path to (getJson(ref.path)?.path("items")?.toList() ?: emptyList()) }
+            }.awaitAll()
+        }.toMap()
+    }
+
+    /**
+     * Programmes ("Programmi Tv"): every edition becomes a named season, newest first, and the
+     * clips/extras (forma Clip or Extra) become named seasons too, capped at [CLIP_CAP] each.
+     */
+    private suspend fun loadProgramFeed(node: JsonNode, poster: String?): ProgramFeed? {
+        val refs = programSets(node)
+        if (refs.isEmpty()) return null
+        val regularRefs = refs.filter { editionOf(it) != null }
+        val extraRefs = refs.filter { editionOf(it) == null }.groupBy { extraBase(it).lowercase() }
+        val fetched = HashMap(fetchSets(regularRefs + extraRefs.values.map { it.first() }))
+        repeat(3) {
+            val more = extraRefs.values.mapNotNull { group ->
+                val count = group.sumOf { fetched[it.path]?.size ?: 0 }
+                if (count >= CLIP_CAP) null else group.firstOrNull { it.path !in fetched }
+            }
+            if (more.isNotEmpty()) fetched.putAll(fetchSets(more))
+        }
+
+        val seen = mutableSetOf<String>()
+        val regular = LinkedHashMap<String, MutableList<JsonNode>>()
+        val clips = LinkedHashMap<String, MutableList<JsonNode>>()
+        val fullExtras = LinkedHashMap<String, MutableList<JsonNode>>()
+        for (ref in refs) {
+            val items = fetched[ref.path] ?: continue
+            val fresh = newestFirst(items).filter {
+                val path = it.path("path_id").asText("").trim()
+                path.isNotEmpty() && seen.add(path)
+            }
+            if (fresh.isEmpty()) continue
+            val forma = items.groupingBy { it.path("forma").asText("").trim() }.eachCount()
+                .maxByOrNull { it.value }?.key.orEmpty()
+            val edition = editionOf(ref)
+            val target = when {
+                forma.equals("Integrale", true) && edition != null -> regular.getOrPut(edition) { mutableListOf() }
+                forma.equals("Integrale", true) -> fullExtras.getOrPut(extraOf(ref, forma)) { mutableListOf() }
+                else -> clips.getOrPut(extraOf(ref, forma)) { mutableListOf() }
+            }
+            target.addAll(fresh)
+        }
+        if (regular.isEmpty() && clips.isEmpty() && fullExtras.isEmpty()) return null
+
+        // Page order is newest first; when every edition carries a year, trust the years.
+        val years = regular.keys.associateWith { label ->
+            Regex("(?:19|20)\\d{2}").findAll(label).mapNotNull { it.value.toIntOrNull() }.maxOrNull()
+        }
+        val editions = if (years.values.all { it != null }) {
+            regular.keys.sortedByDescending { years[it] }
+        } else {
+            regular.keys.toList()
+        }
+
+        val episodes = mutableListOf<Episode>()
+        val clipSeasons = mutableListOf<SeasonData>()
+        val regularSeasons = mutableListOf<SeasonData>()
+        val extraSeasons = mutableListOf<SeasonData>()
+        fun emit(season: Int, label: String, items: List<JsonNode>, into: MutableList<SeasonData>) {
+            into.add(SeasonData(season, label))
+            items.forEachIndexed { index, item ->
+                val episode = episodeFromItem(item, season, poster) ?: return@forEachIndexed
+                episode.season = season
+                episode.episode = index + 1
+                episodes.add(episode)
+            }
+        }
+        editions.forEachIndexed { index, label ->
+            emit(editions.size - index, label, regular[label].orEmpty(), regularSeasons)
+        }
+        var next = editions.size + 1
+        clips.forEach { (label, items) -> emit(next++, label, items.take(CLIP_CAP), clipSeasons) }
+        fullExtras.forEach { (label, items) -> emit(next++, label, items.take(CLIP_CAP), extraSeasons) }
+        if (episodes.isEmpty()) return null
+        return ProgramFeed(episodes, clipSeasons + regularSeasons + extraSeasons)
     }
 
     // ------------------------------------------------------------- homepage
@@ -403,6 +590,19 @@ class RaiPlayProvider : MainAPI() {
                 this.plot = plot
                 this.year = year
                 this.tags = tags
+            }
+        }
+
+        if (typology.contains("programm", true)) {
+            val feed = loadProgramFeed(node, poster)
+            if (feed != null) {
+                return newTvSeriesLoadResponse(name, url, TvType.TvSeries, feed.episodes) {
+                    posterUrl = poster
+                    this.plot = plot
+                    this.year = year
+                    this.tags = tags
+                    seasonNames = feed.seasons
+                }
             }
         }
 

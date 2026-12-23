@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.SeasonData
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
@@ -515,6 +516,9 @@ class DiscoveryChannelProvider(
             plot = description.takeIf { it.isNotBlank() }
             this.year = year
             this.tags = tags
+            // Programmes: newest season first.
+            this.seasonNames = episodes.mapNotNull { it.season }.distinct().sortedDescending()
+                .map { SeasonData(it, "Stagione $it") }
         }
     }
 
