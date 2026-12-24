@@ -318,7 +318,10 @@ object LocalGameServer {
             return
         }
         val candidates = buildList {
-            if (directUrl.startsWith("http://") || directUrl.startsWith("https://")) add(directUrl)
+            // posterUrl may hold several candidates separated by newlines (arcade covers).
+            val direct = directUrl.split('\n').map { it.trim() }
+                .filter { it.startsWith("http://") || it.startsWith("https://") }
+            if (direct.isNotEmpty()) addAll(direct)
             else if (title.isNotBlank() && platform.isNotBlank()) addAll(BoxartCatalog.candidateUrls(title, platform))
         }
         for (url in candidates) {

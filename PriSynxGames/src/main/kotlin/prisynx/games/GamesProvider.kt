@@ -163,6 +163,7 @@ class GamesProvider : MainAPI() {
         private val FBNEO_PREFIXES = listOf(
             "mslug", "kof", "samsho", "fatfur"
         )
+        private const val MAX_COVER_CANDIDATES = 6
         private val PARENS_RE = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
 
         @Volatile
@@ -282,6 +283,7 @@ class GamesProvider : MainAPI() {
         }
 
         val items = mutableListOf<GameItem>()
+        var arcadeNames: Map<String, List<String>>? = null
         for (relPath in entries) {
             val fileName = relPath.substringAfterLast('/')
             if (fileName.equals("neogeo.zip", ignoreCase = true)) continue
@@ -293,19 +295,31 @@ class GamesProvider : MainAPI() {
             val (platform, core) = classify(folder, stem, ext)
             val romUrl = "$rawBase/${encodeRelPath(relPath)}"
             val biosUrl = if (platform == "Neo Geo" || core == "arcade") neogeoBiosUrl else null
+            val isArcade = platform == "Arcade MAME" || platform == "Neo Geo" ||
+                (platform == "Retro" && ext in setOf("zip", "7z"))
+            val realNames = if (isArcade && ArcadeNames.isShortName(stem.lowercase())) {
+                (arcadeNames ?: ArcadeNames.load().also { arcadeNames = it })[stem.lowercase()]
+            } else {
+                null
+            }
             val posterUrl = customCovers[coverKey(relPath.substringBeforeLast('/', ""), stem)]
                 ?: BoxartCatalog.findVerifiedUrl(relPath, stem)
+                ?: realNames?.let {
+                    ArcadeNames.coverCandidates(it, neoGeo = platform == "Neo Geo")
+                        .take(MAX_COVER_CANDIDATES).joinToString("\n").ifBlank { null }
+                }
             val id = sha1(relPath).take(12)
             items.add(
                 GameItem(
                     id = id,
-                    title = prettyTitle(stem),
+                    title = realNames?.firstOrNull()?.let(ArcadeNames::displayTitle) ?: prettyTitle(stem),
                     platform = platform,
                     core = core,
                     romUrl = romUrl,
                     biosUrl = biosUrl,
                     posterUrl = posterUrl,
-                    description = "File: $relPath"
+                    description = realNames?.firstOrNull()?.let { "$it\nRomset: $stem · File: $relPath" }
+                        ?: "File: $relPath"
                 )
             )
         }
