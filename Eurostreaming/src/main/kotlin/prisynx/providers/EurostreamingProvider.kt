@@ -3,6 +3,9 @@
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import okhttp3.FormBody
 import prisynx.providers.core.GUARDOSERIE_DOMAINS_URL
 import prisynx.providers.core.MediaMeta
@@ -14,16 +17,18 @@ import prisynx.providers.core.decodeHtmlEntities
 import prisynx.providers.core.domainOf
 import prisynx.providers.core.enc
 import prisynx.providers.core.fetchDomains
+import prisynx.providers.core.linkType
 import prisynx.providers.core.net
 import prisynx.providers.core.normalizeTitle
 import prisynx.providers.core.originOf
 import prisynx.providers.core.qualityLabel
+import prisynx.providers.core.resolveClickaStream
 import prisynx.providers.core.resolveUprot
 import prisynx.providers.core.slugify
 
 /**
- * Eurostreaming (ES Nuvio): TV series only. Resolves the Italian MaxStream
- * source through uprot's captcha (direct msf/msfi/msei or msfld folders).
+ * Eurostreaming: TV series only. Resolves MaxStream (uprot msf/msfi/msei and
+ * msfld folders) plus MixDrop / Turbovid / DeltaBit behind clicka.cc + safego OCR.
  * Uses WordPress /tag/<slug>/ before /?s= because Cloudflare challenges /?s=.
  */
 class EurostreamingProvider : TmdbProvider("Eurostreaming", "https://eurostreamings.digital") {
@@ -47,33 +52,59 @@ class EurostreamingProvider : TmdbProvider("Eurostreaming", "https://eurostreami
         val page = search(domain, meta) ?: return false
         val html = get(page) ?: return false
 
-        val links = mutableListOf<String>()
-        episodeBlock(html, season, episode)?.let { block ->
-            Regex("https?://uprot\\.net/ms(?:fi?|ei)/[A-Za-z0-9+/=_.-]+", RegexOption.IGNORE_CASE)
-                .findAll(block)
-                .forEach { if (it.value !in links) links.add(it.value) }
+        val blocks = episodeBlocks(html, season, episode)
+        val uprotLinks = ArrayList<String>()
+        val clickaLinks = ArrayList<String>()
+        val uprotRe = Regex("https?://uprot\\.net/ms(?:fi?|ei)/[A-Za-z0-9+/=_.-]+", RegexOption.IGNORE_CASE)
+        val clickaRe = Regex("https?://clicka\\.cc/(?:a?(?:tv|mix|delta))/[A-Za-z0-9]+", RegexOption.IGNORE_CASE)
+
+        for (block in blocks) {
+            uprotRe.findAll(block).forEach { if (it.value !in uprotLinks) uprotLinks.add(it.value) }
+            clickaRe.findAll(block).forEach { if (it.value !in clickaLinks) clickaLinks.add(it.value) }
         }
-        if (links.isEmpty()) {
+        if (uprotLinks.isEmpty()) {
             val folders = Regex("https?://uprot\\.net/msfld/[A-Za-z0-9]+", RegexOption.IGNORE_CASE)
                 .findAll(html).map { it.value }.distinct().take(4).toList()
-            folderEpisode(folders, season, episode)?.let { links.add(it) }
+            folderEpisode(folders, season, episode)?.let { uprotLinks.add(it) }
         }
-        if (links.isEmpty()) return false
+        if (uprotLinks.isEmpty() && clickaLinks.isEmpty()) return false
 
         var emitted = 0
-        for (link in links.take(2)) {
-            val stream = resolveUprot(link) ?: continue
-            val quality = stream.quality.takeIf { it > 0 } ?: 1080
-            emit(
-                callback = callback,
-                url = stream.url,
-                label = "Eurostreaming S${season}E$episode ${qualityLabel(quality)} ITA",
-                quality = quality,
-                type = ExtractorLinkType.M3U8,
-                referer = "https://maxstream.video/",
-                headers = stream.headers
-            )
-            emitted++
+        coroutineScope {
+            val uprotJobs = uprotLinks.take(2).map { link ->
+                async {
+                    resolveUprot(link)?.let { stream ->
+                        val quality = stream.quality.takeIf { it > 0 } ?: 1080
+                        emit(
+                            callback = callback,
+                            url = stream.url,
+                            label = "Eurostreaming S${season}E$episode ${qualityLabel(quality)} MaxStream ITA",
+                            quality = quality,
+                            type = ExtractorLinkType.M3U8,
+                            referer = "https://maxstream.video/",
+                            headers = stream.headers
+                        )
+                        true
+                    } ?: false
+                }
+            }
+            val clickaJobs = clickaLinks.take(4).map { link ->
+                async {
+                    resolveClickaStream(link, page)?.let { stream ->
+                        emit(
+                            callback = callback,
+                            url = stream.url,
+                            label = "Eurostreaming S${season}E$episode ${stream.player}",
+                            quality = 720,
+                            type = stream.linkType(),
+                            referer = stream.headers["Referer"],
+                            headers = stream.headers
+                        )
+                        true
+                    } ?: false
+                }
+            }
+            emitted = (uprotJobs + clickaJobs).awaitAll().count { it }
         }
         return emitted > 0
     }
@@ -140,14 +171,12 @@ class EurostreamingProvider : TmdbProvider("Eurostreaming", "https://eurostreami
         val titles = listOf(meta.title, meta.originalTitle)
             .filter { it.isNotBlank() }
             .distinct()
-        // Fast-path WordPress /tag/<slug>/ (avoids Cloudflare challenge on /?s=)
         for (title in titles) {
             val slug = slugify(title)
             if (slug.isBlank()) continue
             val html = get("$domain/tag/$slug/") ?: continue
             bestMatch(html, titles)?.let { return it }
         }
-        // Fallback: standard WordPress search
         for (title in titles) {
             val html = get("$domain/?s=${enc(title)}") ?: continue
             bestMatch(html, titles)?.let { return it }
@@ -201,12 +230,12 @@ class EurostreamingProvider : TmdbProvider("Eurostreaming", "https://eurostreami
                     if (value > score) score = value
                 }
             }
-            if (score >= 50 && (best == null || score > best!!.second)) best = url to score
+            if (score >= 50 && (best == null || score > best.second)) best = url to score
         }
         return best?.first
     }
 
-    private fun episodeBlock(html: String, season: Int, episode: Int): String? {
+    private fun episodeBlocks(html: String, season: Int, episode: Int): List<String> {
         val body = html
             .replace(Regex("<script\\b[^<]*(?:(?!</script>)<[^<]*)*</script>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<!--[\\s\\S]*?-->"), "")
@@ -215,12 +244,17 @@ class EurostreamingProvider : TmdbProvider("Eurostreaming", "https://eurostreami
             "(?<!\\d)0?$season\\s*(?:&#215;|\\u00d7|x|X)\\s*0?$episode(?!\\d)[\\s\\S]{0,1800}?(?=<br\\s*/?>|</div>|</p>|\\n|$)",
             "(?<!\\d)S0?${season}E$ep2(?!\\d)[\\s\\S]{0,1800}?(?=<br\\s*/?>|</div>|</p>|\\n|$)"
         )
+        val out = ArrayList<String>()
         for (pattern in patterns) {
-            val match = Regex(pattern, RegexOption.IGNORE_CASE).find(body) ?: continue
-            val block = match.value
-            if (block.contains("uprot.net/", ignoreCase = true)) return block
+            for (match in Regex(pattern, RegexOption.IGNORE_CASE).findAll(body)) {
+                val block = match.value
+                if ((block.contains("uprot.net/", true) || block.contains("clicka.cc/", true)) && block !in out) {
+                    out.add(block)
+                    if (out.size >= 2) return out
+                }
+            }
         }
-        return null
+        return out
     }
 
     private suspend fun folderEpisode(folders: List<String>, season: Int, episode: Int): String? {

@@ -4,16 +4,20 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import okhttp3.FormBody
+import prisynx.providers.core.MD_HOST_REGEX
 import prisynx.providers.core.MediaMeta
 import prisynx.providers.core.MediaRef
 import prisynx.providers.core.TmdbProvider
 import prisynx.providers.core.UA_PC
 import prisynx.providers.core.decodeHtmlEntities
 import prisynx.providers.core.enc
+import prisynx.providers.core.extractMixDropStream
 import prisynx.providers.core.json
+import prisynx.providers.core.linkType
 import prisynx.providers.core.net
 import prisynx.providers.core.normalizeTitle
 import prisynx.providers.core.qualityLabel
+import prisynx.providers.core.resolveClickaStream
 import prisynx.providers.core.resolveUprot
 
 /**
@@ -86,15 +90,37 @@ class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
                         headers = stream.headers
                     )
                     emitted++
-                } else if (actual.contains("mixdrop", ignoreCase = true) ||
-                    Regex("m[i1]xdrop", RegexOption.IGNORE_CASE).containsMatchIn(actual)
-                ) {
-                    val host = prisynx.providers.core.originOf(actual)
-                    if (emitPlayer(actual, "$host/", subtitleCallback, callback)) emitted++
+                } else if (MD_HOST_REGEX.containsMatchIn(actual)) {
+                    val md = extractMixDropStream(actual)
+                    if (md != null) {
+                        emit(callback, md.url, "CB01 ${qualityLabel(section.quality)} MixDrop", section.quality, md.linkType(), md.headers["Referer"], md.headers)
+                        emitted++
+                    } else {
+                        val normalized = actual.replace(Regex("m[i1!]{1,2}x_?dr[o0]p\\.[a-z]+", RegexOption.IGNORE_CASE), "mixdrop.ag")
+                        val host = prisynx.providers.core.originOf(normalized)
+                        if (emitPlayer(normalized, "$host/", subtitleCallback, callback)) emitted++
+                    }
+                } else if (actual.contains("clicka.cc/", ignoreCase = true)) {
+                    resolveClickaStream(actual, page)?.let { cs ->
+                        emit(callback, cs.url, "CB01 ${qualityLabel(section.quality)} ${cs.player}", section.quality, cs.linkType(), cs.headers["Referer"], cs.headers)
+                        emitted++
+                    }
                 }
-            } else if (section.url.contains("mixdrop", ignoreCase = true)) {
-                val host = prisynx.providers.core.originOf(section.url)
-                if (emitPlayer(section.url, "$host/", subtitleCallback, callback)) emitted++
+            } else if (MD_HOST_REGEX.containsMatchIn(section.url)) {
+                val md = extractMixDropStream(section.url)
+                if (md != null) {
+                    emit(callback, md.url, "CB01 ${qualityLabel(section.quality)} MixDrop", section.quality, md.linkType(), md.headers["Referer"], md.headers)
+                    emitted++
+                } else {
+                    val normalized = section.url.replace(Regex("m[i1!]{1,2}x_?dr[o0]p\\.[a-z]+", RegexOption.IGNORE_CASE), "mixdrop.ag")
+                    val host = prisynx.providers.core.originOf(normalized)
+                    if (emitPlayer(normalized, "$host/", subtitleCallback, callback)) emitted++
+                }
+            } else if (section.url.contains("clicka.cc/", ignoreCase = true)) {
+                resolveClickaStream(section.url, page)?.let { cs ->
+                    emit(callback, cs.url, "CB01 ${qualityLabel(section.quality)} ${cs.player}", section.quality, cs.linkType(), cs.headers["Referer"], cs.headers)
+                    emitted++
+                }
             }
         }
         return emitted > 0
@@ -257,7 +283,7 @@ class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
             }
             if (table.contains("tableinside", ignoreCase = true)) {
                 Regex(
-                    "<a[^>]+href=[\"']([^\"']*(?:stayonline\\.pro|uprot\\.net/msf/)[^\"']*)",
+                    "<a[^>]+href=[\"']([^\"']*(?:stayonline\\.pro|uprot\\.net/msf/|clicka\\.cc/)[^\"']*)",
                     RegexOption.IGNORE_CASE
                 ).find(table)?.groupValues?.get(1)?.let { out.add(Section(it, quality)) }
             }
@@ -269,7 +295,7 @@ class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
                 upper.contains("- SUB - HD")
             ) 1080 else 720
             Regex(
-                "href=[\"'](https?://[^\"']*(?:stayonline\\.pro|uprot\\.net/msf)[^\"']*)",
+                "href=[\"'](https?://[^\"']*(?:stayonline\\.pro|uprot\\.net/msf|clicka\\.cc/)[^\"']*)",
                 RegexOption.IGNORE_CASE
             ).findAll(target).forEach { m ->
                 val url = m.groupValues[1]
