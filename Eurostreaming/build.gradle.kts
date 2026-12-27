@@ -2,7 +2,7 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("shared/src/main/kotlin"))
 }
 
-version = 10
+version = 11
 
 cloudstream {
     description = "Eurostreaming: film e serie TV in streaming."

@@ -697,15 +697,15 @@ fun hexToBytes(hex: String): ByteArray {
 /** Dean Edwards packer used by Uqload and several Italian hosts. */
 fun unpackJs(p: String, a: Int, c0: Int, k: List<String>): String {
     fun e(n: Int): String {
-        if (n < a) return ""
+        val prefix = if (n < a) "" else e(n / a)
         val digit = n % a
         val ch = if (digit > 35) (digit + 29).toChar() else digit.toString(36).first()
-        return e(n / a) + ch
+        return prefix + ch
     }
     val dict = HashMap<String, String>()
     for (i in (c0 - 1) downTo 0) {
         val key = e(i)
-        dict[key] = k.getOrNull(i) ?: key
+        dict[key] = k.getOrNull(i)?.ifEmpty { null } ?: key
     }
     return Regex("\\b\\w+\\b").replace(p) { match -> dict[match.value] ?: match.value }
 }

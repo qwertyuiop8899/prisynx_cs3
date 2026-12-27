@@ -28,8 +28,17 @@ private val MS_PLAYER = Regex(
     RegexOption.IGNORE_CASE
 )
 
+private val UC_WORKERS = listOf(
+    UC_URL,
+    UC_PEER,
+    "https://upcaptcha-nuvio.alias-1-trimming112.workers.dev",
+    "https://upcaptcha-nuvio.cmax24.workers.dev",
+    "https://upcaptcha-nuvio.leanhhu061208-775.workers.dev",
+    "https://upcaptcha-nuvio.openlellino.workers.dev"
+).distinct()
+
 /** Newest first. Add a new prefix at the head only if real links stop carrying it. */
-private val KNOWN_MS_PREFIXES = listOf("emieb14r", "emi7m2j4", "emiyiuc5", "emiatgfr", "emisghyy")
+private val KNOWN_MS_PREFIXES = listOf("emivpp3n", "emieb14r", "emi7m2j4", "emiyiuc5", "emiatgfr", "emisghyy")
 private val MS_PREFIX_OK = Regex("^[A-Za-z0-9]{4,16}$")
 private val MS_PLAYER_PARTS = Regex(
     "^https?://(?:www\\.)?maxstream\\.video/([A-Za-z0-9]+)/([A-Za-z0-9]+)/?$",
@@ -520,15 +529,7 @@ private suspend fun cachedPlayer(key: String?): String? {
     if (key.isNullOrBlank()) return null
     val live = maxstreamPrefixes().firstOrNull()
     var fallback: String? = null
-    val workers = listOf(
-        UC_URL,
-        UC_PEER,
-        "https://upcaptcha-nuvio.alias-1-trimming112.workers.dev",
-        "https://upcaptcha-nuvio.cmax24.workers.dev",
-        "https://upcaptcha-nuvio.leanhhu061208-775.workers.dev",
-        "https://upcaptcha-nuvio.openlellino.workers.dev"
-    ).distinct()
-    for (base in workers) {
+    for (base in UC_WORKERS) {
         val response = try {
             net.get(
                 "$base/player?k=${enc(key)}",
@@ -555,21 +556,23 @@ private suspend fun storePlayer(key: String?, player: String) {
         RegexOption.IGNORE_CASE
     ).find(player) ?: return
     val canonical = "https://maxstream.video/${m.groupValues[1]}/${m.groupValues[2]}"
-    try {
-        net.post(
-            "$UC_URL/player",
-            headers = mapOf(
-                "Content-Type" to "application/json",
-                "x-worker-auth" to UC_KEY
-            ),
-            data = null,
-            requestBody = json.writeValueAsString(
-                mapOf("k" to key, "player" to canonical)
-            ).toRequestBody("application/json".toMediaTypeOrNull()),
-            timeout = 15
-        )
-    } catch (e: Exception) {
-        // Cache is best-effort.
+    val payload = json.writeValueAsString(mapOf("k" to key, "player" to canonical))
+    for (base in UC_WORKERS) {
+        try {
+            val res = net.post(
+                "$base/player",
+                headers = mapOf(
+                    "Content-Type" to "application/json",
+                    "x-worker-auth" to UC_KEY
+                ),
+                data = null,
+                requestBody = payload.toRequestBody("application/json".toMediaTypeOrNull()),
+                timeout = 15
+            )
+            if (res.isSuccessful) break
+        } catch (e: Exception) {
+            // Try next worker on quota/network failure.
+        }
     }
 }
 

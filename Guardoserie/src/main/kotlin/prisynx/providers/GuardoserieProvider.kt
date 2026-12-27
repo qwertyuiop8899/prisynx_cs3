@@ -371,6 +371,30 @@ class GuardoserieProvider : TmdbProvider("Guardoserie", "https://guardoseries.cy
         if (parts.size < 2 || parts[1].isBlank()) return false
         val base = parts[0].trimEnd('/') + "/"
         val id = parts[1].trim()
+        val playerHost = Regex("^https?://([^/]+)", RegexOption.IGNORE_CASE).find(base)?.groupValues?.get(1) ?: "loadm.cam"
+        val headers = mapOf("User-Agent" to UA_MOBILE, "Referer" to base)
+
+        // New Loadm API (/api/public/resolve?file1=...&host=...)
+        runCatching {
+            val resolveUrl = "${base}api/public/resolve?file1=${enc(id)}&host=${enc(playerHost)}"
+            val res = net.get(
+                resolveUrl,
+                headers = mapOf(
+                    "User-Agent" to UA_MOBILE,
+                    "Referer" to base,
+                    "X-Forwarded-Host" to playerHost
+                ),
+                timeout = 15
+            )
+            if (res.isSuccessful) {
+                val resolvedUrl = prisynx.providers.core.json.readTree(res.text).path("url").asText("").trim()
+                if (resolvedUrl.startsWith("http") && emitStream(resolvedUrl, headers, "Loadm", callback)) {
+                    return true
+                }
+            }
+        }
+
+        // Legacy AES-128-CBC endpoint fallback
         val api = "${base}api/v1/video?id=${enc(id)}&w=2560&h=1440&r=${enc(domain)}"
         val cipherText = try {
             net.get(
@@ -407,7 +431,6 @@ class GuardoserieProvider : TmdbProvider("Guardoserie", "https://guardoseries.cy
         } catch (e: Exception) {
             return false
         }
-        val headers = mapOf("User-Agent" to UA_MOBILE, "Referer" to base)
         for (key in listOf("source", "cfNative")) {
             val url = node.path(key).asText("").trim()
             if (!url.startsWith("http")) continue
@@ -435,7 +458,15 @@ class GuardoserieProvider : TmdbProvider("Guardoserie", "https://guardoseries.cy
         } catch (e: Exception) {
             emptyList()
         }
+        if (sources.isEmpty()) return false
         val headers = mapOf("User-Agent" to UA_MOBILE, "Referer" to "$host/", "Origin" to host)
+        // Abyss v5 migrated to chunked SW streaming and legacy /sora/ routes often return 404; verify before emitting.
+        val reachable = runCatching {
+            val probe = net.get(sources.first().url, headers = headers + ("Range" to "bytes=0-1"), timeout = 8)
+            probe.code in 200..299
+        }.getOrDefault(false)
+        if (!reachable) return false
+
         for (source in sources) {
             emit(
                 callback = callback,
@@ -447,7 +478,7 @@ class GuardoserieProvider : TmdbProvider("Guardoserie", "https://guardoseries.cy
                 headers = headers
             )
         }
-        return sources.isNotEmpty()
+        return true
     }
 
     private suspend fun emitStream(
