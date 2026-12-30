@@ -20,7 +20,11 @@ import javax.crypto.spec.SecretKeySpec
  */
 object Fctv33Engine {
     private const val API_BASE = "https://apis-data10.tcpwe138stya.ru"
-    private const val DISCOVERY_URL = "https://www.fctv33.com/"
+    private val DISCOVERY_URLS = listOf(
+        "https://www.rbtvplus.com/",
+        "https://www.fctv33go.skin/",
+        "https://www.fctv33.com/"
+    )
     @Volatile private var discoveredHost: String? = null
     @Volatile private var discoveredAt = 0L
 
@@ -28,14 +32,18 @@ object Fctv33Engine {
         if (LiveSettings.hasCustomFctv33Host()) return LiveSettings.fctv33Host
         val now = System.currentTimeMillis()
         discoveredHost?.let { if (now - discoveredAt < 1800_000L) return it }
-        val resolved = runCatching {
-            val req = Request.Builder().url(DISCOVERY_URL).header("User-Agent", UA).build()
-            http.newCall(req).execute().use { r -> r.request.url.host }
-        }.getOrNull()?.takeIf { it.isNotBlank() && !it.equals("www.fctv33.com", true) }
-        if (resolved != null) {
-            discoveredHost = resolved
-            discoveredAt = now
-            return resolved
+        for (url in DISCOVERY_URLS) {
+            val resolved = runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", UA).build()
+                http.newCall(req).execute().use { r ->
+                    if (r.code in 200..299) r.request.url.host else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (resolved != null) {
+                discoveredHost = resolved
+                discoveredAt = now
+                return resolved
+            }
         }
         return LiveSettings.DEFAULT_FCTV33_HOST
     }
@@ -174,10 +182,10 @@ object Fctv33Engine {
         else -> "Sport"
     }
 
-    private fun fetchSignature(): String? {
+    private fun fetchSignature(force: Boolean = false): String? {
         val now = System.currentTimeMillis()
-        sigCache?.let { if (now - sigAt < 600_000L) return it }
-        val bytes = httpGetBytes("$API_BASE/api/common/bs?code=100&code=101&sportType=1&stream=true")
+        if (!force) sigCache?.let { if (now - sigAt < 120_000L) return it }
+        val bytes = httpGetBytes("$API_BASE/api/common/bs/home?sportType=1")
             ?: return sigCache
         val fields = readFields(bytes)
         for (chunk in fields[10].orEmpty().filterIsInstance<ByteArray>()) {
@@ -198,12 +206,17 @@ object Fctv33Engine {
     fun fetchLiveMatches(): List<FctvMatch> {
         val now = System.currentTimeMillis()
         if (cachedMatches.isNotEmpty() && now - cachedAt < 120_000L) return cachedMatches
-        val sig = fetchSignature() ?: return cachedMatches
+        var sig = fetchSignature() ?: return cachedMatches
         val out = mutableListOf<FctvMatch>()
         val seen = HashSet<String>()
 
-        for (st in SPORTS) {
-            val bytes = httpGetBytes("$API_BASE/sfver$sig/api/match/live?sportType=$st&stream=true") ?: continue
+        for ((idx, st) in SPORTS.withIndex()) {
+            var bytes = httpGetBytes("$API_BASE/sfver$sig/api/match/live?sportType=$st&stream=true")
+            if (bytes == null && idx == 0) {
+                sig = fetchSignature(force = true) ?: break
+                bytes = httpGetBytes("$API_BASE/sfver$sig/api/match/live?sportType=$st&stream=true")
+            }
+            if (bytes == null) continue
             val env = readFields(bytes)
             val payloadBytes = firstBytes(env, 10) ?: continue
             val payload = readFields(payloadBytes)
@@ -290,7 +303,12 @@ object Fctv33Engine {
         )
         val encBytes = cipher.doFinal(sessionToken.toByteArray(Charsets.UTF_8))
         val b64 = Base64.encodeToString(encBytes, Base64.NO_WRAP)
-        val token = URLEncoder.encode(b64, "UTF-8") + "a"
+        val token = if (sessionToken.length >= 36 && sessionToken[14] == '7') {
+            val safe = b64.replace('+', '-').replace('/', '_').replace('=', '.')
+            URLEncoder.encode(safe, "UTF-8") + "b"
+        } else {
+            URLEncoder.encode(b64, "UTF-8") + "a"
+        }
         val query = uri.rawQuery?.let { "?$it" }.orEmpty()
         "${uri.scheme}://${uri.authority}/token-$token${uri.rawPath}$query"
     }.getOrNull()

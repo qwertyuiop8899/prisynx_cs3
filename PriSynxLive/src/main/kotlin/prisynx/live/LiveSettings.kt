@@ -116,14 +116,21 @@ object LiveSettings {
         set(v) = setBool("so_channels_247", v)
 
     // ── FCTV33 ──
-    const val DEFAULT_FCTV33_HOST = "www.fctv33go.skin"
+    const val DEFAULT_FCTV33_HOST = "www.fctv33go.study"
+    private val LEGACY_FCTV33_HOSTS = setOf("www.fctv33go.skin", "www.fctv33hd.host", DEFAULT_FCTV33_HOST)
 
-    fun hasCustomFctv33Host(): Boolean = !prefs?.getString("fctv33_host", null).isNullOrBlank()
+    fun hasCustomFctv33Host(): Boolean {
+        val saved = prefs?.getString("fctv33_host", null)?.trim()
+            ?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/')
+        return !saved.isNullOrBlank() && saved.lowercase() !in LEGACY_FCTV33_HOSTS
+    }
 
     var fctv33Host: String
-        get() = prefs?.getString("fctv33_host", DEFAULT_FCTV33_HOST)
-            ?.trim()?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/')
-            ?.ifBlank { DEFAULT_FCTV33_HOST } ?: DEFAULT_FCTV33_HOST
+        get() {
+            val saved = prefs?.getString("fctv33_host", DEFAULT_FCTV33_HOST)
+                ?.trim()?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/')
+            return if (saved.isNullOrBlank() || saved.lowercase() in LEGACY_FCTV33_HOSTS) DEFAULT_FCTV33_HOST else saved
+        }
         set(v) {
             val clean = v.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
                 .ifBlank { DEFAULT_FCTV33_HOST }
