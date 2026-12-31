@@ -172,6 +172,37 @@ suspend fun resolveUprot(link: String, sessionUa: String = getRandomUa()): Uprot
     return UprotStream(media, quality, headers)
 }
 
+/** Finds the ITA msfi link of SxE inside uprot.net/msfld folder pages (whole-season/series folders). */
+suspend fun uprotFolderEpisode(folders: List<String>, season: Int, episode: Int): String? {
+    val epRegex = Regex(
+        "S0*${season}E0*$episode(?!\\d)|(?<!\\d)0*${season}x0*$episode(?!\\d)",
+        RegexOption.IGNORE_CASE
+    )
+    val linkRegex = Regex("href=[\"'](https?://uprot\\.net/msfi/[^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    for (folder in folders.distinct()) {
+        val html = try {
+            net.post(
+                folder,
+                headers = mapOf("User-Agent" to UP_UA, "Origin" to "https://uprot.net", "Referer" to "https://uprot.net/"),
+                requestBody = FormBody.Builder().build(),
+                allowRedirects = false,
+                timeout = 20
+            ).text
+        } catch (e: Exception) {
+            continue
+        }
+        var last = 0
+        for (m in linkRegex.findAll(html)) {
+            val label = html.substring(last, m.range.first).replace(Regex("<[^>]+>"), " ")
+            last = m.range.last + 1
+            if (epRegex.containsMatchIn(label) && !label.contains("SUB", ignoreCase = true)) {
+                return m.groupValues[1]
+            }
+        }
+    }
+    return null
+}
+
 // ---------------------------------------------------------------- captcha
 
 private data class UpCell(val idx: Int, val src: String)

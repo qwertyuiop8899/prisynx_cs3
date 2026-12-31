@@ -19,10 +19,12 @@ import prisynx.providers.core.normalizeTitle
 import prisynx.providers.core.qualityLabel
 import prisynx.providers.core.resolveClickaStream
 import prisynx.providers.core.resolveUprot
+import prisynx.providers.core.slugify
+import prisynx.providers.core.uprotFolderEpisode
 
 /**
  * CB01: live-domain redirect, card search, then MaxStream (uprot) and
- * MixDrop/StayOnline sources. Folder pages are not followed.
+ * MixDrop/StayOnline sources; uprot msfld folders are used when a season has no per-episode links.
  */
 class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
 
@@ -48,16 +50,29 @@ class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
         val season = ref.season ?: 1
         val episode = ref.episode ?: 1
 
-        val target = if (isMovie) {
-            html
-        } else {
-            findEpisodeBlock(html, season, episode) ?: return false
+        var emitted = 0
+        val target = if (isMovie) html else findEpisodeBlock(html, season, episode)
+        if (target == null) {
+            // Older seasons are often published only as an uprot "msfld" folder (e.g. "STAGIONE 1 A 3").
+            val folders = Regex("https?://uprot\\.net/msfld/[A-Za-z0-9]+", RegexOption.IGNORE_CASE)
+                .findAll(clean(html)).map { it.value }.toList()
+            val link = uprotFolderEpisode(folders, season, episode) ?: return false
+            val stream = resolveUprot(link) ?: return false
+            emit(
+                callback = callback,
+                url = stream.url,
+                label = "CB01 ${qualityLabel(stream.quality.takeIf { it > 0 } ?: 720)} MaxStream",
+                quality = stream.quality.takeIf { it > 0 } ?: 720,
+                type = ExtractorLinkType.M3U8,
+                referer = "https://maxstream.video/",
+                headers = stream.headers
+            )
+            return true
         }
 
         val sections = sections(target)
         if (sections.isEmpty()) return false
 
-        var emitted = 0
         val seen = HashSet<String>()
         for (section in sections.sortedByDescending { it.quality }) {
             if (emitted >= 3) break
@@ -181,12 +196,79 @@ class Cb01Provider : TmdbProvider("CB01", "https://cb01official.uno") {
             }
         }
         val year = meta.year
+        // Cloudflare challenges /?s= : resolve the post through WordPress' slug redirect first.
+        slugLookup(domain, titles, year, isMovie)?.let { return it }
         for (query in queries) {
             val html = get("$domain/$path?s=${enc(query)}") ?: continue
             val found = findBest(html, titles, year)
             if (found != null) return found
         }
         return null
+    }
+
+    /**
+     * GET /<slug>/ without following redirects: WordPress answers 200 on an exact post slug or 301 to the
+     * closest post ("inception" -> "inception-hd-2010"). The target slug must match the title (and year).
+     */
+    private suspend fun slugLookup(domain: String, titles: List<String>, year: Int?, isMovie: Boolean): String? {
+        val base = if (isMovie) "$domain/" else "$domain/serietv/"
+        val variants = titles.flatMap {
+            listOf(it, it.replace(Regex("\\s*[-:–]?\\s*la serie(?:\\s+tv)?\\s*$", RegexOption.IGNORE_CASE), ""))
+        }
+        val slugs = variants.flatMap { listOf(wpSlug(it), slugify(it)) }.filter { it.isNotBlank() }.distinct()
+        for (slug in slugs) {
+            val candidates = buildList {
+                if (isMovie && year != null) {
+                    add("$slug-hd-$year")
+                    add("$slug-$year")
+                }
+                add(slug)
+            }
+            for (candidate in candidates) {
+                val url = "$base$candidate/"
+                val res = try {
+                    net.get(
+                        url,
+                        headers = mapOf("User-Agent" to UA_PC, "Accept" to "text/html", "Referer" to base),
+                        allowRedirects = false,
+                        timeout = 20
+                    )
+                } catch (e: Exception) {
+                    continue
+                }
+                val found = when (res.code) {
+                    200 -> url.takeUnless { res.text.contains("<title>Just a moment", ignoreCase = true) }
+                    301, 302, 307, 308 -> (res.headers["location"] ?: res.headers["Location"])
+                        ?.let { if (it.startsWith("/")) prisynx.providers.core.originOf(base) + it else it }
+                    else -> null
+                } ?: continue
+                if (slugMatches(found, slug, year, isMovie, redirected = res.code != 200)) return found
+            }
+        }
+        return null
+    }
+
+    /** WordPress-style slug: apostrophes and '&' are dropped, not turned into separators ("L'ora" -> "lora"). */
+    private fun wpSlug(title: String): String =
+        java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .lowercase()
+            .replace(Regex("['\u2018\u2019`\"]"), "")
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+
+    private fun slugMatches(url: String, slug: String, year: Int?, isMovie: Boolean, redirected: Boolean): Boolean {
+        val path = url.substringAfter("://").substringAfter('/').trimEnd('/')
+        if (path.isBlank() || path.contains('?')) return false
+        val last = path.substringAfterLast('/')
+        if (!isMovie) {
+            // Series slugs often carry the Italian title too: "game-of-thrones-il-trono-di-spade".
+            return path.startsWith("serietv/") && (last == slug || (redirected && last.startsWith("$slug-")))
+        }
+        val m = Regex("^(.+?)((?:-(?:hd|sd|4k|3d|uhd|ita|sub-ita))*)(?:-((?:19|20)\\d\\d))?$").find(last) ?: return false
+        if (m.groupValues[1] != slug) return false
+        val found = m.groupValues[3].toIntOrNull()
+        return year == null || found == null || kotlin.math.abs(found - year) <= 1
     }
 
     private fun findBest(html: String, refs: List<String>, year: Int?): String? {

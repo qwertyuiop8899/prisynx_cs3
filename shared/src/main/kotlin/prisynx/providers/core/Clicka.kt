@@ -518,7 +518,7 @@ private suspend fun extractXfsHost(
     )
 }
 
-/** Resolve a clicka.cc link (tv/mix/delta) through safego.cc PNG captcha OCR to a playable stream. */
+/** Resolve a clicka.cc link (tv/mix/delta) through the safego.cc captcha (graphic board or numeric OCR) to a playable stream. */
 suspend fun resolveClickaStream(startUrl: String, siteReferer: String): ClickaStream? {
     val kind = Regex("https?://clicka\\.cc/a?(tv|mix|delta)/", RegexOption.IGNORE_CASE)
         .find(startUrl)?.groupValues?.get(1)?.lowercase() ?: return null
@@ -556,6 +556,32 @@ suspend fun resolveClickaStream(startUrl: String, siteReferer: String): ClickaSt
             current = next
             continue
         }
+
+        // safego.cc graphic board ("Clicca sul riquadro con triangolo giallo"): click the matching tile.
+        // Identical decoys exist and only one is accepted, so retry on the fresh board the server returns.
+        var boardTries = 0
+        while (hasSafegoBoard(text) && boardTries < 5) {
+            boardTries++
+            val img = Regex("data:image/(?:png|jpe?g);base64,[A-Za-z0-9+/=]+", RegexOption.IGNORE_CASE).find(text)?.value
+                ?: return null
+            val prompt = Regex("<p[^>]*>\\s*(Clicca[^<]*)</p>", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+                ?: Regex("riquadro\\s+con\\s+[^<\"]+", RegexOption.IGNORE_CASE).find(text)?.value
+                ?: return null
+            val (tx, ty) = solveSafegoBoard(img, decodeHtmlEntities(prompt)) ?: return null
+            val form = Regex("<form\\b[^>]*id=[\"']captchaForm[\"'][^>]*>", RegexOption.IGNORE_CASE).find(text)?.value
+                ?: Regex("<form\\b[^>]*>", RegexOption.IGNORE_CASE).find(text)?.value.orEmpty()
+            val action = Regex("action=(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(form)
+                ?.let { decodeHtmlEntities(it.groupValues[1].ifBlank { it.groupValues[2] }).trim() }
+                ?.takeIf { it.isNotBlank() && it != "#" }?.let { absUrl(it, pageUrl) } ?: pageUrl
+            val inputs = parseFormInputs(text)
+            inputs["tile_x"] = tx.toString()
+            inputs["tile_y"] = ty.toString()
+            val postRes = followClicka(action, pageUrl, jar, inputs) ?: return null
+            text = postRes.text
+            pageUrl = postRes.url
+            if (findProceedUrl(text) != null) break
+        }
+        if (hasSafegoBoard(text) && findProceedUrl(text) == null) return null
 
         // Solve safego.cc numeric PNG captcha if present (1 retry on bad guess)
         var tries = 0
@@ -597,6 +623,10 @@ suspend fun resolveClickaStream(startUrl: String, siteReferer: String): ClickaSt
 }
 
 // ---------------------------------------------------------------- HTML / JS helpers
+
+private fun hasSafegoBoard(html: String): Boolean =
+    Regex("<input[^>]+\\bname=[\"']?tile_x[\"']?", RegexOption.IGNORE_CASE).containsMatchIn(html) &&
+        Regex("data:image/(?:png|jpe?g);base64,", RegexOption.IGNORE_CASE).containsMatchIn(html)
 
 private fun hasSafegoCaptcha(html: String): Boolean =
     Regex("data:image/(?:png|jpe?g);base64,", RegexOption.IGNORE_CASE).containsMatchIn(html) &&
